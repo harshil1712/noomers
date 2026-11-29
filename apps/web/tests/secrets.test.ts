@@ -58,7 +58,6 @@ describe("requireAPIKey", () => {
     expect(result?.status).toBe(401);
   });
 
-
   test("rejects a token of a different length", async () => {
     const result = await requireAPIKey(requestWith("Bearer short"), env, "sites");
     expect(result?.status).toBe(401);
