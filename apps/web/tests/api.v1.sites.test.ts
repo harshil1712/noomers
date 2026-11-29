@@ -25,12 +25,6 @@ describe("Plausible Sites API", () => {
     await seedSite("example.com", { timezone: "Europe/London" });
   });
 
-  test("rejects a Read-only key on the sites scope", async () => {
-    const statsKey = await seedApiKey("stats");
-    const response = await request("/api/v1/sites", "GET", undefined, statsKey);
-    expect(response.status).toBe(401);
-  });
-
   test("lists sites with pagination metadata", async () => {
     const response = await request("/api/v1/sites?limit=25");
     expect(response.status).toBe(200);

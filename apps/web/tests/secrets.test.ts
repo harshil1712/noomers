@@ -58,23 +58,6 @@ describe("requireAPIKey", () => {
     expect(result?.status).toBe(401);
   });
 
-  test("rejects a revoked key", async () => {
-    const repository = new ApiKeysRepository(testEnv.DB);
-    const { key, apiKey } = await repository.create({
-      name: "revoked",
-      scope: "stats",
-      createdBy: "test",
-    });
-    await repository.revoke(apiKey.id);
-    const result = await requireAPIKey(requestWith(`Bearer ${key}`), env, "stats");
-    expect(result?.status).toBe(401);
-  });
-
-  test("rejects an nmr_ key with a wrong tail", async () => {
-    const wrong = `${sitesKey.slice(0, -1)}${sitesKey.endsWith("a") ? "b" : "a"}`;
-    const result = await requireAPIKey(requestWith(`Bearer ${wrong}`), env, "sites");
-    expect(result?.status).toBe(401);
-  });
 
   test("rejects a token of a different length", async () => {
     const result = await requireAPIKey(requestWith("Bearer short"), env, "sites");

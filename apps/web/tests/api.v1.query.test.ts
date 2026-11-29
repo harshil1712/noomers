@@ -49,14 +49,11 @@ function context(
       this.bindArgs = args;
       return this;
     },
-    all: vi.fn(async () => ({
-      results:
-        apiKeyStatement.bindArgs[0] === validKeyHash ? [{ id: "key-1", scope: "stats" }] : [],
-    })),
-    // drizzle's `.get()` reads array rows via D1's raw() — [id, scope] order.
+    // .get() reads array rows via raw() — [id, scope] order.
     raw: vi.fn(async () =>
       apiKeyStatement.bindArgs[0] === validKeyHash ? [["key-1", "stats"]] : [],
     ),
+    // touch() UPDATE on a successful auth.
     run: vi.fn().mockResolvedValue({}),
   };
   const siteStatement = {
@@ -91,8 +88,7 @@ function context(
     cloudflare: {
       env: {
         DB: {
-          // ApiKeysRepository is drizzle-based; its api_keys statements get a
-          // hash-aware fake, site/goal lookups keep the existing statement.
+          // api_keys SQL gets the hash-aware fake; site/goal lookups use siteStatement.
           prepare: vi.fn((sql: string) =>
             sql.includes('"api_keys"') ? apiKeyStatement : siteStatement,
           ),
