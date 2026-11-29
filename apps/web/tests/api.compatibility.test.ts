@@ -21,6 +21,7 @@ describe("Plausible compatibility routes", () => {
       {
         headers: {
           "user-agent": "Mozilla/5.0 AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+          "sec-ch-ua": '"Chromium";v="120"',
           origin: "https://example.com",
         },
       },
