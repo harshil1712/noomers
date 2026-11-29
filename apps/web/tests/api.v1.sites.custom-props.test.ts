@@ -1,14 +1,16 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, seedSite, seedCustomProperty } from "./helpers";
+import { migrate, seedSite, seedCustomProperty, seedApiKey } from "./helpers";
+
+let sitesKey = "";
 
 function request(path: string, method = "GET", fields?: Record<string, string>, auth = true) {
   const body = fields ? new FormData() : undefined;
   for (const [name, value] of Object.entries(fields || {})) body?.set(name, value);
   return SELF.fetch(`https://analytics.example${path}`, {
     method,
-    headers: auth ? { Authorization: "Bearer sites-secret" } : {},
+    headers: auth ? { Authorization: `Bearer ${sitesKey}` } : {},
     body,
   });
 }
@@ -16,6 +18,7 @@ function request(path: string, method = "GET", fields?: Record<string, string>, 
 describe("Plausible custom properties API", () => {
   beforeAll(async () => {
     await migrate();
+    sitesKey = await seedApiKey("sites");
     await seedSite("props.example");
     await seedCustomProperty("props.example", "author");
     await seedCustomProperty("props.example", "title");

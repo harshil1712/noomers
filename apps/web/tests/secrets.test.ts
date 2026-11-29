@@ -2,6 +2,7 @@ import { beforeAll, describe, test, expect } from "vite-plus/test";
 import { env as testEnv } from "cloudflare:test";
 import { secretsEqual } from "../worker/lib/secrets";
 import { requireAPIKey } from "../worker/api/auth";
+import { ApiKeysRepository } from "../worker/api-keys/repository";
 import { migrate } from "./helpers";
 
 function requestWith(header?: string) {
@@ -25,36 +26,53 @@ describe("secretsEqual", () => {
 });
 
 describe("requireAPIKey", () => {
-  beforeAll(migrate);
+  let statsKey = "";
+  let sitesKey = "";
 
-  const env = {
-    ...testEnv,
-    SITES_API_TOKEN: "sites-token",
-    STATS_API_TOKEN: "stats-token",
-  } as Env;
+  beforeAll(async () => {
+    await migrate();
+    const repository = new ApiKeysRepository(testEnv.DB);
+    statsKey = (await repository.create({ name: "stats", scope: "stats", createdBy: "test" })).key;
+    sitesKey = (await repository.create({ name: "sites", scope: "sites", createdBy: "test" })).key;
+  });
 
-  test("accepts the sites token on the sites scope", async () => {
-    const result = await requireAPIKey(requestWith("Bearer sites-token"), env, "sites");
+  const env = testEnv as unknown as Env;
+
+  test("accepts a sites key on the sites scope", async () => {
+    const result = await requireAPIKey(requestWith(`Bearer ${sitesKey}`), env, "sites");
     expect(result).toBeNull();
   });
 
-  test("accepts the stats token on the sites scope", async () => {
-    const result = await requireAPIKey(requestWith("Bearer stats-token"), env, "sites");
+  test("accepts a sites key on the stats scope", async () => {
+    const result = await requireAPIKey(requestWith(`Bearer ${sitesKey}`), env, "stats");
     expect(result).toBeNull();
   });
 
-  test("accepts the stats token on the stats scope", async () => {
-    const result = await requireAPIKey(requestWith("Bearer stats-token"), env, "stats");
+  test("accepts a stats key on the stats scope", async () => {
+    const result = await requireAPIKey(requestWith(`Bearer ${statsKey}`), env, "stats");
     expect(result).toBeNull();
   });
 
-  test("rejects the sites token on the stats scope", async () => {
-    const result = await requireAPIKey(requestWith("Bearer sites-token"), env, "stats");
+  test("rejects a stats key on the sites scope", async () => {
+    const result = await requireAPIKey(requestWith(`Bearer ${statsKey}`), env, "sites");
     expect(result?.status).toBe(401);
   });
 
-  test("rejects a wrong token of the same length", async () => {
-    const result = await requireAPIKey(requestWith("Bearer sites-tokem"), env, "sites");
+  test("rejects a revoked key", async () => {
+    const repository = new ApiKeysRepository(testEnv.DB);
+    const { key, apiKey } = await repository.create({
+      name: "revoked",
+      scope: "stats",
+      createdBy: "test",
+    });
+    await repository.revoke(apiKey.id);
+    const result = await requireAPIKey(requestWith(`Bearer ${key}`), env, "stats");
+    expect(result?.status).toBe(401);
+  });
+
+  test("rejects an nmr_ key with a wrong tail", async () => {
+    const wrong = `${sitesKey.slice(0, -1)}${sitesKey.endsWith("a") ? "b" : "a"}`;
+    const result = await requireAPIKey(requestWith(`Bearer ${wrong}`), env, "sites");
     expect(result?.status).toBe(401);
   });
 
@@ -69,17 +87,8 @@ describe("requireAPIKey", () => {
   });
 
   test("rejects a malformed Authorization header", async () => {
-    expect((await requireAPIKey(requestWith("Basic sites-token"), env, "sites"))?.status).toBe(401);
-    expect((await requireAPIKey(requestWith("Bearersites-token"), env, "sites"))?.status).toBe(401);
-  });
-
-  test("empty env tokens never match an empty bearer token", async () => {
-    const emptyEnv = { ...testEnv, SITES_API_TOKEN: "", STATS_API_TOKEN: "" } as Env;
-    expect((await requireAPIKey(requestWith("Bearer "), emptyEnv, "sites"))?.status).toBe(401);
-    expect((await requireAPIKey(requestWith("Bearer "), emptyEnv, "stats"))?.status).toBe(401);
-    expect(
-      (await requireAPIKey(requestWith("Bearer sites-token"), emptyEnv, "sites"))?.status,
-    ).toBe(401);
+    expect((await requireAPIKey(requestWith(`Basic ${sitesKey}`), env, "sites"))?.status).toBe(401);
+    expect((await requireAPIKey(requestWith(`Bearer${sitesKey}`), env, "sites"))?.status).toBe(401);
   });
 
   test("rejects an unknown nmr_ key", async () => {

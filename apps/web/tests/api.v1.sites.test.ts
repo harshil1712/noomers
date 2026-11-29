@@ -1,13 +1,13 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, seedSite } from "./helpers";
+import { migrate, seedSite, seedApiKey } from "./helpers";
 import { GoalsRepository } from "../worker/goals/repository";
 import { SINGLE_ORGANIZATION } from "../worker/sites/team";
 
-const AUTH = { Authorization: "Bearer sites-secret" };
+let authToken = "";
 
-function request(path: string, method = "GET", body?: unknown, token = "sites-secret") {
+function request(path: string, method = "GET", body?: unknown, token = authToken) {
   return SELF.fetch(`https://analytics.example${path}`, {
     method,
     headers: {
@@ -21,12 +21,14 @@ function request(path: string, method = "GET", body?: unknown, token = "sites-se
 describe("Plausible Sites API", () => {
   beforeAll(async () => {
     await migrate();
+    authToken = await seedApiKey("sites");
     await seedSite("example.com", { timezone: "Europe/London" });
   });
 
-  test("authenticates with the Stats API token too", async () => {
-    const response = await request("/api/v1/sites", "GET", undefined, "stats-secret");
-    expect(response.status).toBe(200);
+  test("rejects a Read-only key on the sites scope", async () => {
+    const statsKey = await seedApiKey("stats");
+    const response = await request("/api/v1/sites", "GET", undefined, statsKey);
+    expect(response.status).toBe(401);
   });
 
   test("lists sites with pagination metadata", async () => {

@@ -1,11 +1,19 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { SELF } from "cloudflare:test";
-import { describe, expect, test } from "vite-plus/test";
+import { beforeAll, describe, expect, test } from "vite-plus/test";
+import { migrate, seedApiKey } from "./helpers";
+
+let sitesKey = "";
+
+beforeAll(async () => {
+  await migrate();
+  sitesKey = await seedApiKey("sites");
+});
 
 function request(path: string, method = "GET", auth = true) {
   return SELF.fetch(`https://analytics.example${path}`, {
     method,
-    headers: auth ? { Authorization: "Bearer sites-secret" } : {},
+    headers: auth ? { Authorization: `Bearer ${sitesKey}` } : {},
   });
 }
 

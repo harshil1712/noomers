@@ -1,13 +1,15 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, seedSite, seedGoal } from "./helpers";
+import { migrate, seedSite, seedGoal, seedApiKey } from "./helpers";
+
+let sitesKey = "";
 
 function request(path: string, method = "GET", body?: unknown) {
   return SELF.fetch(`https://analytics.example${path}`, {
     method,
     headers: {
-      Authorization: "Bearer sites-secret",
+      Authorization: `Bearer ${sitesKey}`,
       ...(body ? { "Content-Type": "application/json" } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -17,6 +19,7 @@ function request(path: string, method = "GET", body?: unknown) {
 describe("Plausible Sites goals API", () => {
   beforeAll(async () => {
     await migrate();
+    sitesKey = await seedApiKey("sites");
     await seedSite("goals.example");
     await seedGoal("goals.example", {
       id: "goal-1",

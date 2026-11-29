@@ -110,3 +110,16 @@ export async function seedCustomProperty(siteId: string, property: string) {
     .bind(siteId, property)
     .run();
 }
+
+/** Create a dashboard-managed API key directly in D1 — the API route tests
+ * authenticate with a real `nmr_` key rather than going through the
+ * dashboard POST under test. */
+export async function seedApiKey(scope: "stats" | "sites") {
+  const { ApiKeysRepository } = await import("../worker/api-keys/repository");
+  const { key } = await new ApiKeysRepository(env.DB).create({
+    name: `test-${scope}`,
+    scope,
+    createdBy: "test",
+  });
+  return key;
+}

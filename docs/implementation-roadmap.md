@@ -101,13 +101,13 @@ Last reviewed: 2026-11-05.
 
 ### 8. Operations and hardening
 
-| Feature                                  | Status  | Notes                                                                                                   |
-| ---------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
-| Dead-letter / sustained-failure alerting | Ready   | The DO retries `EVENT_STREAM` sends with backoff; add dead-letter handling and operator alerts.         |
-| Monitoring and SLOs                      | Planned | Workers observability is enabled; define ingestion/query latency, durable lag, and deletion indicators. |
-| Backup, restore, DR, rollback            | Planned | Document and test D1 backup, durable-event recovery, and safe behavior after failed upgrades.           |
-| Trusted timestamps and batch ingestion   | Planned | Restricted administrative paths for backdated events, if import throughput requires it.                 |
-| Storage-level write idempotency          | Planned | Query-time dedup exists; idempotent durable writes would remove reliance on `event_id` collapsing.      |
+| Feature                                  | Status  | Notes                                                                                                                  |
+| ---------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Dead-letter / sustained-failure alerting | Ready   | The DO retries `EVENT_STREAM` sends with backoff; add dead-letter handling and operator alerts.                        |
+| Monitoring and SLOs                      | Planned | Workers observability (console logs) is enabled; define ingestion/query latency, durable lag, and deletion indicators. |
+| Backup, restore, DR, rollback            | Planned | Document and test D1 backup, durable-event recovery, and safe behavior after failed upgrades.                          |
+| Trusted timestamps and batch ingestion   | Planned | Restricted administrative paths for backdated events, if import throughput requires it.                                |
+| Storage-level write idempotency          | Planned | Query-time dedup exists; idempotent durable writes would remove reliance on `event_id` collapsing.                     |
 
 ## Later: hosted (SaaS) offering
 

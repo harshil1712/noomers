@@ -198,11 +198,14 @@ export const Web = Cloudflare.Website.Vite(
       // `flags: ["nodejs_compat"]` back (better-auth + node:crypto need it).
       dev: { port: 1338, strictPort: true },
       compatibility: { date: "2026-10-01" },
-      // Workers Observability: logs + traces (span-level view of subrequests).
+      // Workers Observability: console.* logs only. Invocation logs store
+      // request headers (raw client IPs, full user-agents) and fetch-handler
+      // trace spans store `user_agent.original` — both violate the privacy
+      // invariant, so both stay off.
       observability: {
         enabled: true,
-        logs: { enabled: true, invocationLogs: true },
-        traces: { enabled: true, headSamplingRate: 1 },
+        logs: { enabled: true, invocationLogs: false },
+        traces: { enabled: false },
       },
       // Custom domains only on the prod stage — dev/preview stages run on
       // workers.dev preview URLs and must never claim the zone.
@@ -256,9 +259,6 @@ export const Web = Cloudflare.Website.Vite(
         // Daily-rotating visitor-id salt; required for /collect — the
         // collector refuses traffic without it.
         VISITOR_SALT: visitorSalt.text,
-        // Bearer tokens for the Plausible-compat APIs.
-        SITES_API_TOKEN: Config.Redacted("SITES_API_TOKEN").pipe(Config.withDefault("")),
-        STATS_API_TOKEN: Config.Redacted("STATS_API_TOKEN").pipe(Config.withDefault("")),
         // First-party server tracker token (optional).
         SERVER_EVENTS_TOKEN: Config.Redacted("SERVER_EVENTS_TOKEN").pipe(Config.withDefault("")),
         CF_ACCOUNT_ID: accountId,
