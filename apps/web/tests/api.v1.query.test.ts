@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import { hashApiKey } from "../worker/api-keys/repository";
 import { handleStatsQuery, queryMethodNotAllowed } from "../worker/routes/stats-query";
 
 // Harness shim: keeps the { request, context } call shape while the Hono
@@ -17,7 +18,14 @@ function loader() {
   return queryMethodNotAllowed();
 }
 
-function request(body: unknown, token = "stats-secret") {
+const VALID_KEY = `nmr_${"a".repeat(43)}`;
+let validKeyHash = "";
+
+beforeAll(async () => {
+  validKeyHash = await hashApiKey(VALID_KEY);
+});
+
+function request(body: unknown, token = VALID_KEY) {
   return new Request("https://analytics.example/api/v1/query", {
     method: "POST",
     headers: {
@@ -35,6 +43,19 @@ function context(
     timezone: "Etc/UTC",
   },
 ) {
+  const apiKeyStatement = {
+    bindArgs: [] as unknown[],
+    bind(...args: unknown[]) {
+      this.bindArgs = args;
+      return this;
+    },
+    // .get() reads array rows via raw() — [id, scope] order.
+    raw: vi.fn(async () =>
+      apiKeyStatement.bindArgs[0] === validKeyHash ? [["key-1", "stats"]] : [],
+    ),
+    // touch() UPDATE on a successful auth.
+    run: vi.fn().mockResolvedValue({}),
+  };
   const siteStatement = {
     bind: vi.fn().mockReturnThis(),
     first: vi.fn().mockResolvedValue(
@@ -66,8 +87,12 @@ function context(
     sessionAnalytics: () => sessions,
     cloudflare: {
       env: {
-        STATS_API_TOKEN: "stats-secret",
-        DB: { prepare: vi.fn(() => siteStatement) },
+        DB: {
+          // api_keys SQL gets the hash-aware fake; site/goal lookups use siteStatement.
+          prepare: vi.fn((sql: string) =>
+            sql.includes('"api_keys"') ? apiKeyStatement : siteStatement,
+          ),
+        },
       },
     },
     ...overrides,

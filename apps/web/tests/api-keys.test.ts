@@ -146,17 +146,10 @@ describe("API key authentication", () => {
     expect(row?.last_used_at).toEqual(expect.any(Number));
   });
 
-  test("env tokens: stats-secret works on sites and query; sites-secret only on sites", async () => {
-    expect((await v1Sites("stats-secret")).status).toBe(200);
-    expect((await statsQuery("stats-secret")).status).not.toBe(401);
-    expect((await v1Sites("sites-secret")).status).toBe(200);
-    expect((await statsQuery("sites-secret")).status).toBe(401);
-  });
-
   test("the old /api/v2/query path is gone → 404", async () => {
     const res = await SELF.fetch("https://worker.test/api/v2/query", {
       method: "POST",
-      headers: { Authorization: "Bearer stats-secret", "content-type": "application/json" },
+      headers: { Authorization: "Bearer nmr_test", "content-type": "application/json" },
       body: "{}",
     });
     expect(res.status).toBe(404);

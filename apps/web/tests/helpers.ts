@@ -1,4 +1,5 @@
 import { env, SELF, applyD1Migrations } from "cloudflare:test";
+import { ApiKeysRepository } from "../worker/api-keys/repository";
 import { expect } from "vite-plus/test";
 
 // The hand-maintained migrations (drizzle-kit generate is/was broken — see
@@ -109,4 +110,16 @@ export async function seedCustomProperty(siteId: string, property: string) {
   await env.DB.prepare(`INSERT INTO custom_properties (site_id, property) VALUES (?, ?)`)
     .bind(siteId, property)
     .run();
+}
+
+/** Create a dashboard-managed API key directly in D1 — the API route tests
+ * authenticate with a real `nmr_` key rather than going through the
+ * dashboard POST under test. */
+export async function seedApiKey(scope: "stats" | "sites") {
+  const { key } = await new ApiKeysRepository(env.DB).create({
+    name: `test-${scope}`,
+    scope,
+    createdBy: "test",
+  });
+  return key;
 }
