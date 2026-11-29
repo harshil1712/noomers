@@ -8,7 +8,7 @@ tags: ["announcement", "privacy", "cloudflare"]
 tldr: "noomers gives you Plausible-style analytics that live entirely inside your own Cloudflare account: a cookieless tracker, realtime Durable Objects, and durable history via Basin Pipelines → R2 → Iceberg → Basin SQL."
 faq:
   - q: "Is noomers a drop-in Plausible replacement?"
-    a: "It implements a subset of Plausible's Events, Sites and Stats APIs — see the parity document in the repo for exact coverage. It is not full parity and never claims to be."
+    a: "It implements a subset of Plausible's Events, Sites and Stats APIs. It is not full parity and never claims to be."
   - q: "Where does my analytics data live?"
     a: "Inside your own Cloudflare account: D1 for the site registry, a per-site Durable Object for realtime buffering, and R2/Iceberg for history. Nothing is sent to a third party."
 ---
@@ -27,4 +27,4 @@ There are no cookies. Raw IP addresses and full user-agent strings are never per
 
 ## What's included
 
-The dashboard (single-owner, Better Auth admin) shows stats, timeseries, realtime visitors, goals, and breakdown cards. Collection works through `/collect`, plus the Plausible-compatible Sites and Stats APIs for automation — see the parity doc for the supported subset.
+The dashboard (single-owner, Better Auth admin) shows stats, timeseries, realtime visitors, goals, and breakdown cards. Collection works through `/collect`, plus the Plausible-compatible Sites and Stats APIs for automation.

@@ -12,7 +12,7 @@ _noomers is sponsored by [Modem, your dev-team's auto-triage PM](https://modem.d
 - **Realtime** — a per-site `SiteEvents` Durable Object buffers canonical events and serves live realtime aggregates over WebSocket.
 - **Full history** — events go straight to [Cloudflare Basin](https://developers.cloudflare.com/basin/) (Pipelines → R2 → Iceberg → Basin SQL), so there is no fixed retention limit.
 - **Dashboard** — a Better Auth–gated SPA at `app.<domain>` (single-owner; `OWNER_ADMIN_EMAIL`, or the first verified account if unset) with stats, timeseries, realtime, goals, and breakdown cards.
-- **Plausible-compatible APIs** — a subset of Plausible's Sites and Stats APIs, plus a data-shape-compatible event model and importer. See [Plausible feature parity](docs/plausible-feature-parity.md) for the supported baseline — **not** full parity.
+- **Plausible-compatible APIs** — a subset of Plausible's Sites and Stats APIs, plus a data-shape-compatible event model and importer — **not** full parity.
 
 ## Architecture
 
@@ -89,8 +89,6 @@ Verification before every change: `vp check`, `vp run -r test`, `vp run -r build
 
 - [AGENTS.md](AGENTS.md) — repo rules and invariants
 - [docs/deploy.md](docs/deploy.md) — CI deploy, token permissions, secrets
-- [docs/plausible-feature-parity.md](docs/plausible-feature-parity.md) — API capability coverage
-- [docs/implementation-roadmap.md](docs/implementation-roadmap.md) — feature backlog
 
 ## License
 
