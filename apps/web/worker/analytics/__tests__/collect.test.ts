@@ -25,13 +25,12 @@ function collectRequestHandler(
 const defaultBrowserUserAgent =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/51.0.2704.103 Safari/537.36";
 
-const defaultRequestParams = generateRequestParams({
-  "user-agent": defaultBrowserUserAgent,
-});
+const defaultRequestParams = generateRequestParams({});
 
 function generateRequestParams(headers: Record<string, string>) {
   const mergedHeaders: Record<string, string> = {
     "user-agent": defaultBrowserUserAgent,
+    "sec-ch-ua": '"Chromium";v="120"',
     ...headers,
   };
   return {
@@ -455,6 +454,7 @@ describe("collectRequestHandler", () => {
         headers: {
           "cf-connecting-ip": "203.0.113.10",
           "user-agent": defaultBrowserUserAgent,
+          "sec-ch-ua": '"Chromium";v="120"',
         },
       },
     );
@@ -480,6 +480,7 @@ describe("collectRequestHandler", () => {
       headers: {
         "cf-connecting-ip": "203.0.113.10",
         "user-agent": "Mozilla/5.0 Chrome/120.0.0.0",
+        "sec-ch-ua": '"Chromium";v="120"',
       },
       body: new URLSearchParams({
         sid: "example.com",
@@ -527,7 +528,7 @@ describe("collectRequestHandler", () => {
       VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
     });
 
     const response = await collectRequestHandler(request, env as Env);
@@ -548,6 +549,7 @@ describe("collectRequestHandler", () => {
       headers: {
         "content-type": "application/x-www-form-urlencoded",
         "user-agent": defaultBrowserUserAgent,
+        "sec-ch-ua": '"Chromium";v="120"',
         authorization: "Bearer s3cr3t",
       },
       body: new URLSearchParams({
@@ -591,7 +593,7 @@ describe("collectRequestHandler", () => {
     const properties = JSON.stringify({ label: "é".repeat(1000) });
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -617,7 +619,7 @@ describe("collectRequestHandler", () => {
       "https://example.com/collect?sid=example.com&h=example.com&p=/query",
       {
         method: "POST",
-        headers: { "user-agent": defaultBrowserUserAgent },
+        headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
         body: "",
       },
     );
@@ -716,7 +718,7 @@ describe("collectRequestHandler", () => {
     } as unknown as Env;
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -745,6 +747,7 @@ describe("collectRequestHandler", () => {
       headers: {
         "cf-connecting-ip": "203.0.113.10",
         "user-agent": "Mozilla/5.0 Chrome/120.0.0.0",
+        "sec-ch-ua": '"Chromium";v="120"',
       },
       body: new URLSearchParams({
         sid: "example.com",
@@ -809,6 +812,7 @@ describe("collectRequestHandler", () => {
       headers: {
         "cf-connecting-ip": "203.0.113.10",
         "user-agent": defaultBrowserUserAgent,
+        "sec-ch-ua": '"Chromium";v="120"',
       },
     });
 
@@ -833,6 +837,45 @@ describe("collectRequestHandler", () => {
     });
 
     const response = await collectRequestHandler(request, env as Env, { asn: "16509" });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(siteEventsStub.record).toHaveBeenCalled();
+  });
+
+  test("drops desktop Chrome without a sec-ch-ua client hint", async () => {
+    const env = {
+      SITE_EVENTS: siteEventsNamespace,
+      VISITOR_SALT: "test-salt",
+    };
+    const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
+      headers: {
+        "cf-connecting-ip": "203.0.113.10",
+        "user-agent": defaultBrowserUserAgent,
+      },
+    });
+
+    const response = await collectRequestHandler(request, env as Env);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(siteEventsStub.record).not.toHaveBeenCalled();
+  });
+
+  test("records trusted server-tracker traffic forwarding a Chrome UA without hints", async () => {
+    const env = {
+      SITE_EVENTS: siteEventsNamespace,
+      VISITOR_SALT: "test-salt",
+      SERVER_EVENTS_TOKEN: "s3cr3t",
+    };
+    const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
+      headers: {
+        "user-agent": defaultBrowserUserAgent,
+        authorization: "Bearer s3cr3t",
+      },
+    });
+
+    const response = await collectRequestHandler(request, env as Env);
 
     expect(response.status).toBe(200);
     expect(response.headers.get("x-noomers-dropped")).toBeNull();
@@ -884,7 +927,7 @@ describe("collectRequestHandler", () => {
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -923,7 +966,7 @@ describe("collectRequestHandler", () => {
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -950,7 +993,7 @@ describe("collectRequestHandler", () => {
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -975,7 +1018,7 @@ describe("collectRequestHandler", () => {
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -1008,7 +1051,7 @@ describe("collectRequestHandler", () => {
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -1055,7 +1098,7 @@ describe("collectRequestHandler", () => {
     }
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent },
+      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams(params),
     });
 
@@ -1109,12 +1152,12 @@ describe("collectRequestHandler", () => {
     if (engagementParams === null) {
       request = new Request(
         "https://example.com/collect?sid=example.com&h=example.com&p=/article&et=engagement&e=5000",
-        { headers: { "user-agent": defaultBrowserUserAgent } },
+        { headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
       );
     } else {
       request = new Request("https://example.com/collect", {
         method: "POST",
-        headers: { "user-agent": defaultBrowserUserAgent },
+        headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
         body: new URLSearchParams({
           sid: "example.com",
           h: "example.com",
@@ -1154,9 +1197,14 @@ describe("hostname allowlist", () => {
         new URLSearchParams({ sid: "example.com", h, p: "/", r: "" }).toString(),
       headers: {
         "user-agent": defaultBrowserUserAgent,
+        "sec-ch-ua": '"Chromium";v="120"',
         ...(origin ? { origin } : {}),
         get: (n: string) =>
-          ({ "user-agent": defaultBrowserUserAgent, ...(origin ? { origin } : {}) })[n] ?? null,
+          ({
+            "user-agent": defaultBrowserUserAgent,
+            "sec-ch-ua": '"Chromium";v="120"',
+            ...(origin ? { origin } : {}),
+          })[n] ?? null,
       },
     };
 

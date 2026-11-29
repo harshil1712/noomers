@@ -38,7 +38,7 @@ describe("collect endpoint", () => {
     // Create a request with ht parameter
     const requestWithHt = new Request(
       "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
-      { headers: { "user-agent": browserUserAgent } },
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
     );
 
     const response = await collectRequestHandler(requestWithHt, mockEnv);
@@ -57,7 +57,7 @@ describe("collect endpoint", () => {
     // Create a request with invalid ht parameter
     const requestWithInvalidHt = new Request(
       "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=invalid",
-      { headers: { "user-agent": browserUserAgent } },
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
     );
 
     const response = await collectRequestHandler(requestWithInvalidHt, mockEnv);
@@ -77,6 +77,7 @@ describe("collect endpoint", () => {
     // Create a request without v and b parameters but with If-Modified-Since header
     const headers = new Headers();
     headers.set("user-agent", browserUserAgent);
+    headers.set("sec-ch-ua", '"Chromium";v="120"');
     headers.set("If-Modified-Since", initialDateString);
 
     const requestWithoutVB = new Request(
@@ -129,7 +130,7 @@ describe("collect endpoint", () => {
     const env = { ...mockEnv };
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": browserUserAgent },
+      headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -159,7 +160,7 @@ describe("collect endpoint", () => {
     const env = { ...mockEnv, EVENT_STREAM: { send } };
     const request = new Request(
       "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
-      { headers: { "user-agent": browserUserAgent } },
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
     );
 
     const response = await collectRequestHandler(request, env);
@@ -184,7 +185,7 @@ describe("collect endpoint", () => {
     const env = { ...mockEnv, EVENT_STREAM: { send } };
     const request = new Request(
       "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
-      { headers: { "user-agent": browserUserAgent } },
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
     );
 
     const response = await collectRequestHandler(request, env);
@@ -195,7 +196,7 @@ describe("collect endpoint", () => {
   test("missing EVENT_STREAM (local dev) still records for realtime", async () => {
     const request = new Request(
       "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
-      { headers: { "user-agent": browserUserAgent } },
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
     );
 
     const response = await collectRequestHandler(request, mockEnv);
@@ -207,7 +208,7 @@ describe("collect endpoint", () => {
   test("rejects native engagement with invalid time", async () => {
     const request = new Request("https://example.com/collect", {
       method: "POST",
-      headers: { "user-agent": browserUserAgent },
+      headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       body: new URLSearchParams({
         sid: "example.com",
         h: "example.com",
@@ -245,7 +246,7 @@ describe("page hostname normalization", () => {
       new Request(
         "https://example.com/collect?sid=example.com&p=/test&h=https%3A%2F%2Fexample.com&r=&ht=1",
         {
-          headers: { "user-agent": browserUserAgent },
+          headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
         },
       ),
       env,
@@ -259,7 +260,7 @@ describe("page hostname normalization", () => {
     const env = collectEnv(send);
     const response = await collectRequestHandler(
       new Request("https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1", {
-        headers: { "user-agent": browserUserAgent },
+        headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
       }),
       env,
     );
@@ -273,7 +274,7 @@ describe("page hostname normalization", () => {
     const response = await collectRequestHandler(
       new Request("https://example.com/collect", {
         method: "POST",
-        headers: { "user-agent": browserUserAgent },
+        headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
         body: new URLSearchParams({
           sid: "example.com",
           h: "https://example.com",
@@ -318,7 +319,7 @@ describe("waitUntil registration at route entry", () => {
     const env = { ...collectEnv(), EVENT_STREAM: { send } };
     const request = new Request(
       "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
-      { headers: { "user-agent": browserUserAgent } },
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
     );
     const { c, waitUntilCalls } = fakeContext(request, env);
     const { handleCollect } = await import("../worker/routes/collect");
@@ -337,7 +338,7 @@ describe("waitUntil registration at route entry", () => {
     const env = { ...collectEnv(), EVENT_STREAM: { send } };
     const request = new Request(
       "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
-      { headers: { "user-agent": browserUserAgent } },
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
     );
     const { c, waitUntilCalls } = fakeContext(request, env);
     const { handleCollect } = await import("../worker/routes/collect");

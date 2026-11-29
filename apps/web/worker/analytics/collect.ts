@@ -5,7 +5,7 @@ import UAParserDefault, { IDevice } from "ua-parser-js";
 // export directly.
 const UAParser =
   (UAParserDefault as unknown as { UAParser?: typeof UAParserDefault }).UAParser ?? UAParserDefault;
-import { isDatacenterAsn, shouldDropBot } from "./bot";
+import { isDatacenterAsn, lacksChromeClientHints, shouldDropBot } from "./bot";
 import { shouldDropForeignHost } from "./hostname";
 import { hasServerEventsToken } from "./server-token";
 import { maskBrowserVersion } from "../lib/utils";
@@ -704,7 +704,7 @@ export async function collectRequestHandler(
     return trackingPixelResponse({ dropped: true });
   }
 
-  if (!trusted && isDatacenterAsn(extra.asn)) {
+  if (!trusted && (isDatacenterAsn(extra.asn) || lacksChromeClientHints(request))) {
     return trackingPixelResponse({ dropped: true });
   }
 
