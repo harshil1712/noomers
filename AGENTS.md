@@ -15,7 +15,7 @@ noomers is a pnpm monorepo for self-hosted, privacy-first web analytics on Cloud
 | `alchemy.run.ts`    | All infrastructure (Alchemy IaC). No resource is created any other way.                                                                                                                                                                                                                  |
 | `project.config.ts` | Single source for names/domains.                                                                                                                                                                                                                                                         |
 
-Key references: `README.md` for user-facing behavior, `docs/plausible-feature-parity.md` before changing compatibility claims, `docs/deploy.md` for CI deploy.
+Key references: `README.md` for user-facing behavior, `docs/deploy.md` for CI deploy.
 
 ## Toolchain
 
@@ -110,7 +110,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - Escape SQL values for Basin SQL. Never interpolate unvalidated identifiers.
 - Preserve Plausible response shapes, status codes, normalized query echoes, and timezone behavior when extending compatibility routes.
 - Add generated-SQL tests (Basin SQL) and Stats API route tests when changing dimensions, filters, metrics, or ordering.
-- Do not advertise full Plausible parity. Update `docs/plausible-feature-parity.md` whenever a supported, partial, missing, deferred, or blocked capability changes.
+- Do not advertise full Plausible parity.
 
 ## Database and schema changes
 

@@ -18,5 +18,5 @@ rename one that any deployment has applied. Nothing has been deployed yet,
 so 0001/0002 are still the unapplied baseline — once a deployment exists,
 treat them as frozen like every later migration.
 
-`drizzle-kit generate` is broken under the pinned drizzle-orm 0.45.4 (see
-docs/friction-log.md), so auth schema changes are hand-kept in sync.
+`drizzle-kit generate` is broken under the pinned drizzle-orm 0.45.4, so
+auth schema changes are hand-kept in sync.
