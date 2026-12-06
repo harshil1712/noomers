@@ -112,4 +112,6 @@ Managed snapshot expiration on the Data Catalog (enabled in
 - Optional: if a site sees collection abuse, add a Cloudflare WAF
   rate-limiting rule on `/collect` (not provisioned).
 - The `Uptime` workflow probes `/api/health/ready` every 30 minutes; a
-  failed scheduled run emails the repo owner (GitHub's default).
+  failed scheduled run emails the repo owner (GitHub's default). GitHub
+  disables scheduled workflows after 60 days without repo activity —
+  re-enable it from the Actions tab if that happens.
