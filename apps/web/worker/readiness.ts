@@ -4,7 +4,7 @@ function logCheckFailure(check: string, message: string) {
   console.error(JSON.stringify({ level: "error", check, message }));
 }
 
-export async function handleReadiness(_request: Request, env: Env): Promise<Response> {
+export async function handleReadiness(env: Env): Promise<Response> {
   const checks: Record<string, { ok: boolean }> = {};
 
   try {
