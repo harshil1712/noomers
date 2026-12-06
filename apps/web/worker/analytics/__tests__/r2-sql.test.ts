@@ -1275,3 +1275,34 @@ describe("engagement events do not count as visitors", () => {
     expect(query).toContain("event_metrics.visitors");
   });
 });
+
+describe("query retries transient server errors", () => {
+  const api = (fetcher: ReturnType<typeof vi.fn>) =>
+    new R2SQLAPI("account", "bucket", "token", "analytics.events", fetcher as typeof fetch);
+
+  const ok = () =>
+    new Response(JSON.stringify({ success: true, result: { rows: [{ n: 1 }] } }), {
+      status: 200,
+    });
+
+  test("retries once after a 500 and returns rows", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("oops", { status: 500 }))
+      .mockResolvedValueOnce(ok());
+    await expect(api(fetcher).query("SELECT 1")).resolves.toEqual([{ n: 1 }]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  test("throws after a second 500", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("oops", { status: 500 }));
+    await expect(api(fetcher).query("SELECT 1")).rejects.toThrow("R2 SQL query failed (500): oops");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  test("does not retry a 400", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("bad", { status: 400 }));
+    await expect(api(fetcher).query("SELECT 1")).rejects.toThrow("R2 SQL query failed (400): bad");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});

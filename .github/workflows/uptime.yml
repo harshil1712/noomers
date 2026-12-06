@@ -1,0 +1,33 @@
+name: Uptime
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    # no `environment:` — scheduled runs must not create deployment records;
+    # a failed run emails the repo owner, which is the alerting mechanism
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - name: Read project config
+        run: |
+          DOMAIN=$(grep -o 'domain: "[^"]*"' project.config.ts | head -1 | cut -d'"' -f2)
+          echo "domain=$DOMAIN" >> "$GITHUB_ENV"
+      - name: Probe readiness
+        env:
+          HEALTH_API_KEY: ${{ secrets.HEALTH_API_KEY }}
+        run: |
+          set -e
+          url="https://app.$domain/api/health/ready"
+          body=$(mktemp)
+          code=$(curl -sS -o "$body" -w "%{http_code}" \
+            --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 \
+            -H "Authorization: Bearer $HEALTH_API_KEY" "$url")
+          echo "$url -> $code"
+          if [ "$code" != 200 ]; then
+            cat "$body"
+            exit 1
+          fi

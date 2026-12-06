@@ -43,6 +43,7 @@ accept only Workers Scripts Write. Secrets Store is for Alchemy's state store
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth client; redirect `https://app.<domain>/api/auth/callback/google` | Optional — empty disables Google              |
 | `OWNER_ADMIN_EMAIL`                         | verified owner email for admin bootstrap                                      | Set it — else the first sign-up becomes admin |
 | `SIGNUP_DISABLED`                           | `production` **variable** (not secret) — `true` closed, `false` always open   | Optional — unset closes once an admin exists  |
+| `HEALTH_API_KEY`                            | repository secret — a read-only (stats) key from Settings → API keys          | Required — prod smoke + uptime probe use it   |
 
 **First deploy:** a new project's first PR can't get a Worker Preview —
 previews are versions of the production Workers, which don't exist until the
@@ -52,7 +53,8 @@ PR gets a preview.
 Alchemy state lives in the account (`Cloudflare.state()`: the `alchemy-state-store` Worker
 plus its Secrets Store secrets), so no extra state secrets are needed.
 
-PR previews need only `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` + `WORKERS_DEV_SUBDOMAIN`.
+PR previews need `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` + `WORKERS_DEV_SUBDOMAIN`
+as required repository secrets — the Preview job fails without them.
 
 ## noomers resources
 
@@ -102,8 +104,11 @@ Managed snapshot expiration on the Data Catalog (enabled in
   Pipelines is down collection returns 500 and the tracker does not retry,
   so those events are lost.
 - After the first deploy, check `https://app.<domain>/api/health/ready`
-  returns `ready` before pointing real sites at it.
+  returns `ready` (needs `Authorization: Bearer <read-only API key>`)
+  before pointing real sites at it.
 - Set `OWNER_ADMIN_EMAIL` before the public URL is live, or the first
   stranger to sign up becomes admin.
 - Optional: if a site sees collection abuse, add a Cloudflare WAF
   rate-limiting rule on `/collect` (not provisioned).
+- The `Uptime` workflow probes `/api/health/ready` every 30 minutes; a
+  failed scheduled run emails the repo owner (GitHub's default).
