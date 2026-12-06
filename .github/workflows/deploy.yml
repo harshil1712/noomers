@@ -20,12 +20,6 @@ jobs:
         run: |
           DOMAIN=$(grep -o 'domain: "[^"]*"' project.config.ts | head -1 | cut -d'"' -f2)
           echo "domain=$DOMAIN" >> "$GITHUB_OUTPUT"
-      - name: Check HEALTH_API_KEY
-        run: |
-          if [ -z "${{ secrets.HEALTH_API_KEY }}" ]; then
-            echo "::error::HEALTH_API_KEY repo secret missing — post-deploy smoke cannot run"
-            exit 1
-          fi
       - name: Cloudflare token preflight
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -68,12 +62,11 @@ jobs:
         id: smoke
         env:
           DOMAIN: ${{ steps.cfg.outputs.domain }}
-          HEALTH_API_KEY: ${{ secrets.HEALTH_API_KEY }}
         run: |
           set -e
-          probe() { url=$1; shift; curl -s -o /dev/null -w "%{http_code}" --retry 6 --retry-delay 10 --retry-all-errors --max-time 20 "$@" "$url"; }
+          probe() { curl -s -o /dev/null -w "%{http_code}" --retry 6 --retry-delay 10 --retry-all-errors --max-time 20 "$1"; }
           c=$(probe "https://$DOMAIN/"); [ "$c" = 200 ] || exit 1
-          c=$(probe "https://app.$DOMAIN/api/health/ready" -H "Authorization: Bearer $HEALTH_API_KEY"); [ "$c" = 200 ] || exit 1
+          c=$(probe "https://app.$DOMAIN/api/health/ready"); [ "$c" = 200 ] || exit 1
       - name: Roll back on smoke failure
         if: failure() && steps.smoke.outcome == 'failure'
         env:

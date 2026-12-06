@@ -65,7 +65,7 @@ app.onError((err, c) => {
 
 // --- Analytics collection & compat endpoints -------------------------------
 app.get("/api/health", handleHealth);
-app.get("/api/health/ready", handleReady);
+app.get("/api/health/ready", authRateLimit, handleReady);
 app.get("/realtime/:siteId", handleRealtimeRoute);
 
 // Every method goes through the collector — the old action handler did the
