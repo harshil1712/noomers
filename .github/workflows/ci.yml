@@ -1,8 +1,7 @@
 name: CI
 on:
+  # main is gated by the same steps in deploy.yml before it deploys
   pull_request:
-  push:
-    branches: [main]
 permissions:
   contents: read
 jobs:

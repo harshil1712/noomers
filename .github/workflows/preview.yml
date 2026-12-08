@@ -13,14 +13,16 @@ jobs:
     if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
-      - uses: voidzero-dev/setup-vp@68f39c78aaf39be468cabd2afb09c162574c84af # v1.21.2
-      - run: vp install --frozen-lockfile
       - name: Check secrets
         run: |
           if [ -z "${{ secrets.CLOUDFLARE_API_TOKEN }}" ] || [ -z "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" ] || [ -z "${{ secrets.WORKERS_DEV_SUBDOMAIN }}" ]; then
             echo "::error::Cloudflare secrets missing (CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / WORKERS_DEV_SUBDOMAIN repo secrets) — preview not deployed"
             exit 1
           fi
+      - uses: voidzero-dev/setup-vp@68f39c78aaf39be468cabd2afb09c162574c84af # v1.21.2
+      - run: vp install --frozen-lockfile
+      # copies the tracker build into apps/web/public (served as /tracker.js)
+      - run: vp run -r build
       - name: Deploy previews pr-${{ github.event.pull_request.number }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -32,7 +34,7 @@ jobs:
         run: |
           W="https://pr-${{ github.event.pull_request.number }}-noomers-web.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev"
           S="https://pr-${{ github.event.pull_request.number }}-noomers-site.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev"
-          for u in "$W/api/health/ready" "$W/sign-in" "$S/"; do
+          for u in "$W/api/health/ready" "$W/tracker.js" "$W/sign-in" "$S/"; do
             code=$(curl -sS --retry 3 -o /dev/null -w "%{http_code}" --max-time 30 "$u")
             echo "$u -> $code"
             test "$code" = "200"

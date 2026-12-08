@@ -73,7 +73,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          fail=0
           for w in noomers-web noomers-site; do
             var="VER_${w//-/_}"; prev="${!var}"
             cur=$(npx wrangler deployments status --name "$w" --json 2>/dev/null \
@@ -81,13 +80,11 @@ jobs:
             if [ "$cur" = "$prev" ]; then
               echo "$w: unchanged (${cur:-none}) — skipped"
             elif [ -z "$prev" ]; then
-              echo "$w: FAILED — no recorded version to roll back to (live: ${cur:-none})"; fail=1
+              echo "$w: FAILED — no recorded version to roll back to (live: ${cur:-none})"
+            elif npx wrangler rollback "$prev" --name "$w" -m "smoke failed: run $GITHUB_RUN_ID" -y; then
+              echo "$w: rolled back to $prev"
             else
-              if npx wrangler rollback "$prev" --name "$w" -m "smoke failed: run $GITHUB_RUN_ID" -y; then
-                echo "$w: rolled back to $prev"
-              else
-                echo "$w: FAILED — rollback command failed"; fail=1
-              fi
+              echo "$w: FAILED — rollback command failed"
             fi
           done
           exit 1
