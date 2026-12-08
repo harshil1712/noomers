@@ -15,6 +15,5 @@ describe("GET /api/health/ready", () => {
       status: "ready",
       checks: { d1: { ok: true } },
     });
-    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });

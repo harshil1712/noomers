@@ -41,8 +41,5 @@ export async function handleReadiness(env: Env): Promise<Response> {
   }
 
   const ok = Object.values(checks).every((c) => c.ok);
-  return Response.json(
-    { status: ok ? "ready" : "degraded", checks },
-    { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } },
-  );
+  return Response.json({ status: ok ? "ready" : "degraded", checks }, { status: ok ? 200 : 503 });
 }

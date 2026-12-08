@@ -16,18 +16,16 @@ Account permissions in a policy whose resource is the account and the Zone permi
 separate policy on your zone; account permissions inside a zone policy grant nothing.
 `scripts/cf-token-preflight.sh` (first deploy step) names any missing permission.
 
-| Permission                                     |
-| ---------------------------------------------- |
-| Account · Workers Scripts · Write              |
-| Account · D1 · Write                           |
-| Account · Workers R2 Storage · Write           |
-| Account · Secrets Store · Write                |
-| Account · Account API Tokens · Edit            |
-| Account · Cloudflare Turnstile · Write         |
-| Account · Email Sending · Write                |
-| Zone `<domain>` · Workers Routes · Write       |
-| Zone `<domain>` · Zone · Read                  |
-| Zone `<domain>` · Dynamic URL Redirects · Edit |
+- Account · Workers Scripts · Write
+- Account · D1 · Write
+- Account · Workers R2 Storage · Write
+- Account · Secrets Store · Write
+- Account · Account API Tokens · Edit
+- Account · Cloudflare Turnstile · Write
+- Account · Email Sending · Write
+- Zone `<domain>` · Workers Routes · Write
+- Zone `<domain>` · Zone · Read
+- Zone `<domain>` · Dynamic URL Redirects · Edit
 
 Use **Workers Scripts · Write** even though the dashboard labels it Legacy (no deprecation
 date; Cloudflare promises advance notice), not the new Workers Admin/Editor roles: per

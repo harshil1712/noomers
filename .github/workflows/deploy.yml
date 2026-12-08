@@ -64,11 +64,9 @@ jobs:
           DOMAIN: ${{ steps.cfg.outputs.domain }}
         run: |
           set -e
-          probe() { curl -s -o /dev/null -w "%{http_code}" --retry 6 --retry-delay 10 --retry-all-errors --max-time 20 "$1"; }
-          c=$(probe "https://$DOMAIN/"); [ "$c" = 200 ] || exit 1
-          # body names the failing component (d1/basin) in the log
-          curl -sS --fail-with-body --retry 6 --retry-delay 10 --retry-all-errors --max-time 20 \
-            "https://app.$DOMAIN/api/health/ready"
+          for u in "https://$DOMAIN/" "https://app.$DOMAIN/api/health/ready"; do
+            curl -sS -o /dev/null --fail --retry 6 --retry-delay 10 --retry-all-errors --max-time 20 "$u"
+          done
       - name: Roll back on smoke failure
         if: failure() && steps.smoke.outcome == 'failure'
         env:
