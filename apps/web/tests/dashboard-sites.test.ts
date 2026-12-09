@@ -127,7 +127,10 @@ describe("/api/dashboard/sites mutations", () => {
 
     const del = await req(`${BASE}/${domain}`, "DELETE");
     expect(del.status).toBe(200);
-    expect(await del.json()).toEqual({ deleted: true });
+    expect(await del.json()).toEqual({
+      deleted: true,
+      site_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
 
     // Collection fails closed for deleted sites, same as unknown ones.
     const collect = await SELF.fetch(`https://worker.test/collect?sid=${domain}&h=${domain}&p=/`, {

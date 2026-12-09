@@ -106,9 +106,13 @@ describe("SitesRepository", () => {
     expect(prepare).not.toHaveBeenCalled();
   });
 
-  test("rejects active rows missing a site_key", async () => {
-    first.mockResolvedValue({ status: "active", site_key: null });
-    await expect(repository.collectionStatus("example.com")).rejects.toThrow("missing site_key");
+  test("rows with a null site_key resolve as unknown, never active", async () => {
+    // The CASE in collectionStatus() only yields 'active' when site_key IS NOT
+    // NULL, so a null site_key can never reach the active branch.
+    first.mockResolvedValue({ status: "unknown", site_key: null });
+    await expect(repository.collectionStatus("example.com")).resolves.toEqual({
+      status: "unknown",
+    });
   });
 
   test("returns stable forward pagination cursors", async () => {

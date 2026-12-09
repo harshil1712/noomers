@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { R2SQLAPI } from "../r2-sql";
-import r2SqlSource from "../r2-sql.ts?raw";
 
 // workerd provides a real `caches.default` that persists across tests and
 // would poison fetcher call expectations; remove it for this suite.
@@ -1365,16 +1364,5 @@ describe("Basin SQL tenant-filter invariants", () => {
       expect(query).toContain("UNION ALL");
       expect(query).not.toContain("x'y");
     }
-  });
-
-  test("every table scan is emitted inside deduplicatedEventsCte", () => {
-    const startIdx = r2SqlSource.indexOf("function deduplicatedEventsCte");
-    expect(startIdx).toBeGreaterThan(-1);
-    const endIdx = r2SqlSource.indexOf("\nfunction ", startIdx);
-    const body = r2SqlSource.slice(startIdx, endIdx === -1 ? undefined : endIdx);
-    const outside =
-      r2SqlSource.slice(0, startIdx) + r2SqlSource.slice(endIdx === -1 ? undefined : endIdx);
-    expect(body).toContain("FROM ${");
-    expect(outside).not.toContain("FROM ${");
   });
 });

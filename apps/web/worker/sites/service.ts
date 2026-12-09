@@ -8,7 +8,7 @@ import { normalizeDomain, SitesRepository } from "./repository";
 export async function deleteSite(
   env: Env,
   domain: string,
-): Promise<{ deleted: false } | { deleted: true; purgeFailed: boolean }> {
+): Promise<{ deleted: false } | { deleted: true; siteKey: string; purgeFailed: boolean }> {
   const normalized = normalizeDomain(domain);
   const repository = new SitesRepository(env.DB);
   const site = await repository.get(normalized);
@@ -27,8 +27,8 @@ export async function deleteSite(
           error: String(error),
         }),
       );
-      return { deleted: true, purgeFailed: true };
+      return { deleted: true, siteKey: site.siteKey, purgeFailed: true };
     }
   }
-  return { deleted: true, purgeFailed: false };
+  return { deleted: true, siteKey: site.siteKey, purgeFailed: false };
 }

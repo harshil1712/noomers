@@ -12,10 +12,37 @@ import type { R2SQLAPI } from "../worker/analytics/r2-sql";
 import { migrate, seedGoal, seedSite } from "./helpers";
 
 /** Stub analytics accessor — handlers take it as an injected seam. */
-function ctx(analytics: Partial<R2SQLAPI>) {
+const ADMIN = { id: "admin-1", role: "admin" };
+
+/** D1 stub resolving `sites.get(domain)` with site_key === domain. */
+function siteDbStub(record: unknown = "row") {
   return {
-    env: { DB: undefined } as unknown as Env,
+    prepare: () => ({
+      bind: (domain: string) => ({
+        first: async () =>
+          record === "row"
+            ? {
+                domain,
+                site_key: domain,
+                tracker_id: "tracker",
+                timezone: "Etc/UTC",
+                tracker_script_configuration: "{}",
+                custom_properties: "[]",
+              }
+            : record,
+      }),
+    }),
+  } as unknown as D1Database;
+}
+
+function ctx(
+  analytics: Partial<R2SQLAPI>,
+  opts: { db?: D1Database; user?: { id: string; role?: string | null } } = {},
+) {
+  return {
+    env: { DB: opts.db ?? siteDbStub() } as unknown as Env,
     sessionAnalytics: () => analytics as R2SQLAPI,
+    user: opts.user ?? ADMIN,
   };
 }
 
@@ -274,6 +301,7 @@ describe("dashboard handlers (ported loader tests)", () => {
       {
         env: { DB: (await import("cloudflare:test")).env.DB } as unknown as Env,
         sessionAnalytics: () => ({ getGoalBreakdown }) as unknown as R2SQLAPI,
+        user: ADMIN,
       },
       url(`goals?site=${domain}&interval=7d`),
     );
@@ -303,6 +331,7 @@ describe("dashboard handlers (ported loader tests)", () => {
     const c = (analytics: Partial<R2SQLAPI>) => ({
       env,
       sessionAnalytics: () => analytics as R2SQLAPI,
+      user: ADMIN,
     });
     const getSessionMetrics = vi.fn().mockResolvedValue({
       views: 0,
@@ -348,7 +377,7 @@ describe("dashboard handlers (ported loader tests)", () => {
     form.set("type", "event");
     form.set("value", "purchase");
     const res = await mutateGoal(
-      { env, sessionAnalytics: () => ({}) as unknown as R2SQLAPI },
+      { env, sessionAnalytics: () => ({}) as unknown as R2SQLAPI, user: ADMIN },
       new Request("http://x/api/dashboard/goals", { method: "POST", body: form }),
     );
     expect(res.status).toBe(200);
@@ -359,6 +388,7 @@ describe("dashboard handlers (ported loader tests)", () => {
       {
         env,
         sessionAnalytics: () => ({ getGoalBreakdown }) as unknown as R2SQLAPI,
+        user: ADMIN,
       },
       url(`goals?site=${domain}&interval=7d`),
     );
@@ -435,5 +465,42 @@ describe("timeseries", () => {
     expect(bd.status).toBe(400);
     const gl = await goals(ctx({}), url("goals?site=x&interval=bogus"));
     expect(gl.status).toBe(400);
+  });
+});
+
+describe("resolveSiteContext fail-closed", () => {
+  test("unknown site → 404", async () => {
+    const res = await stats(
+      ctx({}, { db: siteDbStub(null) }),
+      url("stats?site=gone.example&interval=7d"),
+    );
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Site not found" });
+  });
+
+  test("D1 error → 503, never falls back to the request site", async () => {
+    const broken = {
+      prepare: () => {
+        throw new Error("D1 unavailable");
+      },
+    } as unknown as D1Database;
+    const getSessionMetrics = vi.fn();
+    const res = await stats(
+      ctx({ getSessionMetrics }, { db: broken }),
+      url("stats?site=x&interval=7d"),
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "Site registry unavailable" });
+    expect(getSessionMetrics).not.toHaveBeenCalled();
+  });
+
+  test("non-admin user → 403", async () => {
+    const getSessionMetrics = vi.fn();
+    const res = await stats(
+      ctx({ getSessionMetrics }, { user: { id: "u-2", role: "viewer" } }),
+      url("stats?site=x&interval=7d"),
+    );
+    expect(res.status).toBe(403);
+    expect(getSessionMetrics).not.toHaveBeenCalled();
   });
 });

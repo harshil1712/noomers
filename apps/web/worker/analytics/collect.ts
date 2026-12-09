@@ -689,8 +689,11 @@ export async function collectRequestHandler(
   }
   const collectionStatus = await getSiteCollectionStatus(env, siteId);
   const statusResponse = collectionStatusResponse(collectionStatus);
-  if (statusResponse || collectionStatus.status !== "active") {
-    return statusResponse ?? new Response("Site registry unavailable", { status: 503 });
+  if (statusResponse) {
+    return statusResponse;
+  }
+  if (collectionStatus.status !== "active") {
+    return new Response("Site registry unavailable", { status: 503 });
   }
   const storageSiteId = collectionStatus.siteKey;
 

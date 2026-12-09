@@ -52,8 +52,11 @@ describe("getDailyVisitorSalt", () => {
       .bind("2026-06-15", existing)
       .run();
 
-    const salt = await getDailyVisitorSalt(db(), "2026-06-15");
+    const database = db();
+    const batchSpy = vi.spyOn(database, "batch");
+    const salt = await getDailyVisitorSalt(database, "2026-06-15");
     expect(salt).toBe(existing);
+    expect(batchSpy).not.toHaveBeenCalled();
 
     const count = await db()
       .prepare("SELECT COUNT(*) AS n FROM visitor_salts WHERE day = ?")
@@ -62,7 +65,7 @@ describe("getDailyVisitorSalt", () => {
     expect(count?.n).toBe(1);
   });
 
-  test("purges rows older than yesterday, keeps yesterday and today", async () => {
+  test("purges rows older than today, keeping only today's salt", async () => {
     for (const day of ["2026-06-12", "2026-06-13", "2026-06-14"]) {
       await db()
         .prepare("INSERT OR IGNORE INTO visitor_salts (day, salt) VALUES (?, ?)")
@@ -75,7 +78,7 @@ describe("getDailyVisitorSalt", () => {
     const days = (
       await db().prepare("SELECT day FROM visitor_salts ORDER BY day").all<{ day: string }>()
     ).results.map((r) => r.day);
-    expect(days).toEqual(["2026-06-14", "2026-06-15"]);
+    expect(days).toEqual(["2026-06-15"]);
   });
 
   test("purge survives the year boundary", async () => {
@@ -91,7 +94,32 @@ describe("getDailyVisitorSalt", () => {
     const days = (
       await db().prepare("SELECT day FROM visitor_salts ORDER BY day").all<{ day: string }>()
     ).results.map((r) => r.day);
-    expect(days).toEqual(["2025-12-31", "2026-01-01"]);
+    expect(days).toEqual(["2026-01-01"]);
+  });
+
+  test("warm D1 row returns via a read-only SELECT without batching", async () => {
+    const existing = "1".repeat(64);
+    await db()
+      .prepare("INSERT OR IGNORE INTO visitor_salts (day, salt) VALUES (?, ?)")
+      .bind("2026-06-15", existing)
+      .run();
+    await db()
+      .prepare("INSERT OR IGNORE INTO visitor_salts (day, salt) VALUES (?, ?)")
+      .bind("2026-06-14", "2".repeat(64))
+      .run();
+
+    const database = db();
+    const batchSpy = vi.spyOn(database, "batch");
+    const salt = await getDailyVisitorSalt(database, "2026-06-15");
+
+    expect(salt).toBe(existing);
+    expect(batchSpy).not.toHaveBeenCalled();
+    // The read-only path must not prune older rows.
+    const yesterday = await db()
+      .prepare("SELECT salt FROM visitor_salts WHERE day = ?")
+      .bind("2026-06-14")
+      .first<{ salt: string }>();
+    expect(yesterday?.salt).toBe("2".repeat(64));
   });
 
   test("D1 batch rejection throws and caches nothing", async () => {

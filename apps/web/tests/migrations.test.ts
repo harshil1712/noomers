@@ -46,6 +46,25 @@ describe("D1 migration baseline", () => {
     expect(siteIndexes.results.map((r) => r.name)).toContain("sites_site_key_idx");
   });
 
+  test("inserts without site_key default it to the domain via triggers", async () => {
+    const domain = `t${crypto.randomUUID().slice(0, 8)}.dev`;
+    await env.DB.prepare("INSERT INTO sites (domain, tracker_id, timezone) VALUES (?, ?, ?)")
+      .bind(domain, "tracker-1", "Etc/UTC")
+      .run();
+    const site = await env.DB.prepare("SELECT site_key FROM sites WHERE domain = ?")
+      .bind(domain)
+      .first<{ site_key: string }>();
+    expect(site?.site_key).toBe(domain);
+
+    await env.DB.prepare("INSERT INTO site_tombstones (domain) VALUES (?)")
+      .bind(`dead-${domain}`)
+      .run();
+    const tombstone = await env.DB.prepare("SELECT site_key FROM site_tombstones WHERE domain = ?")
+      .bind(`dead-${domain}`)
+      .first<{ site_key: string }>();
+    expect(tombstone?.site_key).toBe(`dead-${domain}`);
+  });
+
   test("site deletion records a tombstone with its site_key", async () => {
     const domain = "deleteme.example";
     const repository = new SitesRepository(env.DB);

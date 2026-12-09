@@ -41,8 +41,7 @@ export async function updateDashboardSite(c: Ctx, request: Request, domain: stri
   const body = await readJsonBody(request, patchBody);
   if (body instanceof Response) return body;
   try {
-    const repo = new SitesRepository(c.env.DB);
-    const site = await repo.update(domain, {
+    const site = await new SitesRepository(c.env.DB).update(domain, {
       timezone: body.timezone,
     });
     return site
@@ -61,9 +60,13 @@ export async function deleteDashboardSite(c: Ctx, domain: string) {
   }
   if (result.purgeFailed) {
     return Response.json(
-      { deleted: true, warning: "Site deleted, but its realtime buffer could not be purged." },
+      {
+        deleted: true,
+        site_key: result.siteKey,
+        warning: "Site deleted, but its realtime buffer could not be purged.",
+      },
       { status: 502 },
     );
   }
-  return Response.json({ deleted: true });
+  return Response.json({ deleted: true, site_key: result.siteKey });
 }

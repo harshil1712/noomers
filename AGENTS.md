@@ -92,7 +92,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - Collection must remain fail closed against the authoritative D1 site registry.
 - A deleted site's tombstone is permanent unless a deliberate product migration says otherwise.
 - Site deletion must continue blocking collection, Stats API access, and re-registration immediately.
-- Do not claim complete erasure while Iceberg deletion is pending. Physical erasure is a manual `uv run scripts/iceberg-erasure/erase.py <domain>` run by the owner after site deletion; managed snapshot expiration removes the data files (snapshots >7 days, keeping the last 5). Never claim data is erased until that command has run.
+- Do not claim complete erasure while Iceberg deletion is pending. Physical erasure is a manual `uv run scripts/iceberg-erasure/erase.py <site_key>` run by the owner after site deletion (the deleted site's `site_key` is returned in the dashboard delete response and recorded on its tombstone row); managed snapshot expiration removes the data files (snapshots >7 days, keeping the last 5). Never claim data is erased until that command has run.
 - Never delete Iceberg objects directly with an R2 lifecycle rule. Row deletion must use a writable Iceberg-compatible engine followed by snapshot expiration and orphan cleanup.
 
 ### Analytics semantics

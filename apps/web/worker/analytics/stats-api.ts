@@ -564,11 +564,11 @@ export async function executeStatsQuery(
   input: unknown,
   reportingTimezone = "Etc/UTC",
   goals: Goal[] = [],
-  storageSiteId?: string,
+  storageSiteId: string,
 ) {
   const query = parseQuery(input, reportingTimezone);
   if (!sessions) throw new StatsAPIError("Basin SQL is not configured");
-  const r2SiteId = storageSiteId ?? query.site_id;
+  const r2SiteId = storageSiteId;
 
   const goalDimension = query.dimensions[0] === "event:goal";
   const goalFilter = query.filters?.find((f) => f[1] === "event:goal");

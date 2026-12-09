@@ -811,6 +811,37 @@ describe("collectRequestHandler", () => {
     consoleError.mockRestore();
   });
 
+  test("warm visitor salt row resolves read-only — no D1 batch", async () => {
+    const env = {
+      SITE_EVENTS: siteEventsNamespace,
+      DB: {
+        prepare: vi.fn((sql: string) => ({
+          bind: vi.fn().mockReturnThis(),
+          first: vi
+            .fn()
+            .mockResolvedValue(
+              sql.includes("visitor_salts")
+                ? { salt: "warm-salt" }
+                : { status: "active", site_key: ACTIVE_SITE_KEY },
+            ),
+        })),
+        batch: vi.fn(),
+      },
+    } as unknown as Env;
+    const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
+      headers: {
+        "user-agent": defaultBrowserUserAgent,
+        "sec-ch-ua": '"Chromium";v="120"',
+      },
+    });
+
+    const response = await collectRequestHandler(request, env as Env);
+
+    expect(response.status).toBe(200);
+    expect(env.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsStub.record).toHaveBeenCalled();
+  });
+
   test("drops bot traffic without recording it", async () => {
     const send = siteEventsStub.record;
     const env = {

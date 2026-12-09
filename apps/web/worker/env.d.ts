@@ -44,8 +44,3 @@ interface Env {
   R2_SQL_IMPORT_TABLE?: string;
   R2_SQL_TOKEN: string;
 }
-
-declare module "*.ts?raw" {
-  const source: string;
-  export default source;
-}

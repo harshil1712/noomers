@@ -1,4 +1,4 @@
-"""pytest suite for erase_domain — real pyiceberg SqlCatalog over sqlite."""
+"""pytest suite for erase_site_key — real pyiceberg SqlCatalog over sqlite."""
 
 import pyarrow as pa
 import pytest
@@ -7,7 +7,7 @@ from pyiceberg.expressions import EqualTo
 from pyiceberg.schema import Schema
 from pyiceberg.types import NestedField, StringType
 
-from erase import erase_domain
+from erase import erase_site_key
 
 SCHEMA = Schema(
     NestedField(1, "site_id", StringType(), required=True),
@@ -69,25 +69,40 @@ def remaining(catalog, domain):
 
 def test_skip_when_zero_rows(catalog):
     make_table(catalog, rows=[row("other.example")])
-    assert erase_domain(catalog, [TABLE], "gone.example", assume_yes=True) is True
+    assert erase_site_key(catalog, [TABLE], "gone.example", assume_yes=True) is True
     assert remaining(catalog, "other.example") == 1
 
 
 def test_delete_and_verify(catalog):
     make_table(catalog, rows=[row("gone.example"), row("gone.example", "e2"), row("keep.example")])
-    assert erase_domain(catalog, [TABLE], "gone.example", assume_yes=True) is True
+    assert erase_site_key(catalog, [TABLE], "gone.example", assume_yes=True) is True
     assert remaining(catalog, "gone.example") == 0
     assert remaining(catalog, "keep.example") == 1
 
 
 def test_invalid_domain_rejected(catalog):
     make_table(catalog, rows=[row("gone.example")])
-    assert erase_domain(catalog, [TABLE], "bad domain!", assume_yes=True) is False
+    assert erase_site_key(catalog, [TABLE], "bad domain!", assume_yes=True) is False
     assert remaining(catalog, "gone.example") == 1
 
 
 def test_decline_at_prompt_deletes_nothing(catalog, monkeypatch):
     make_table(catalog, rows=[row("gone.example")])
     monkeypatch.setattr("builtins.input", lambda _: "n")
-    assert erase_domain(catalog, [TABLE], "gone.example", assume_yes=False) is True
+    assert erase_site_key(catalog, [TABLE], "gone.example", assume_yes=False) is True
     assert remaining(catalog, "gone.example") == 1
+
+
+def test_domain_shaped_site_key(catalog):
+    make_table(catalog, rows=[row("gone.example"), row("keep.example")])
+    assert erase_site_key(catalog, [TABLE], "gone.example", assume_yes=True) is True
+    assert remaining(catalog, "gone.example") == 0
+    assert remaining(catalog, "keep.example") == 1
+
+
+def test_uuid_site_key(catalog):
+    site_key = "a0b1c2d3-e4f5-6789-abcd-ef0123456789"
+    make_table(catalog, rows=[row(site_key), row("keep.example")])
+    assert erase_site_key(catalog, [TABLE], site_key, assume_yes=True) is True
+    assert remaining(catalog, site_key) == 0
+    assert remaining(catalog, "keep.example") == 1

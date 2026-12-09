@@ -27,27 +27,25 @@ export type Analytics = () => R2SQLAPI;
 export type Ctx = {
   env: Env;
   sessionAnalytics: Analytics;
-  user?: SessionUser;
+  user: SessionUser;
 };
 
 async function resolveSiteContext(
   c: Ctx,
   site: string,
 ): Promise<{ timezone: string; siteKey: string } | Response> {
-  let resolved = { timezone: "Etc/UTC", siteKey: site };
+  let record;
   try {
-    const record = await new SitesRepository(c.env.DB).get(site);
-    if (record) {
-      resolved = { timezone: record.timezone || "Etc/UTC", siteKey: record.siteKey };
-    }
+    record = await new SitesRepository(c.env.DB).get(site);
   } catch {
-    // Fall back when D1 is unavailable (e.g. unit-test stubs).
+    return Response.json({ error: "Site registry unavailable" }, { status: 503 });
   }
-  if (c.user) {
-    const auth = authorizeSite(c.user, resolved.siteKey);
-    if (!auth.ok) return Response.json({ error: auth.message }, { status: auth.status });
+  if (!record) {
+    return Response.json({ error: "Site not found" }, { status: 404 });
   }
-  return resolved;
+  const auth = authorizeSite(c.user, record.siteKey);
+  if (!auth.ok) return Response.json({ error: auth.message }, { status: auth.status });
+  return { timezone: record.timezone || "Etc/UTC", siteKey: record.siteKey };
 }
 
 function dateRange(interval: string, tz: string): { startDate: Date; endDate: Date } | null {

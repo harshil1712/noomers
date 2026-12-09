@@ -162,8 +162,8 @@ export class SitesRepository {
     if (row.status === "deleted") {
       return { status: "deleted" };
     }
-    if (!row.site_key) {
-      throw new Error(`Site ${normalized} is missing site_key.`);
+    if (row.status !== "active" || !row.site_key) {
+      return { status: "unknown" };
     }
     return { status: "active", siteKey: row.site_key };
   }
