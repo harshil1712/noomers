@@ -11,6 +11,11 @@ const isProd = process.env.ALCHEMY_STAGE === "prod";
 // `alchemy dev` marks the process; Basin/Pipeline resources are live-only
 // in dev (the R2 bucket is a virtual `dev:<uuid>`), so they're skipped.
 const isDev = ["true", "1", "yes", "on"].includes((process.env.ALCHEMY_DEV ?? "").toLowerCase());
+// Physical names are fixed per stage: prod gets no suffix, PR previews get
+// their PR name, every other stage gets "dev". Pipeline names use underscores.
+const STAGE_SUFFIX = isProd ? "" : (process.env.PR_NAME ?? "dev");
+const nameSuffix = STAGE_SUFFIX ? `-${STAGE_SUFFIX}` : "";
+const pipelineSuffix = STAGE_SUFFIX ? `_${STAGE_SUFFIX.replaceAll("-", "_")}` : "";
 const APP_URL = isProd
   ? `https://${APP_DOMAIN}`
   : (process.env.PUBLIC_APP_URL ?? "http://localhost:1338");
@@ -20,12 +25,14 @@ const APP_URL = isProd
 // ---------------------------------------------------------------------------
 
 // Analytics/registry database and R2 warehouse bucket. Physical names are
-// Alchemy-generated per stage (app-id-stage-suffix), so stages never adopt
-// stray resources. Alchemy keeps applied-migration bookkeeping in its own
-// `__alchemy_migrations` table.
+// fixed per stage (STAGE_SUFFIX), and `retain(isProd)` makes sure Alchemy
+// never deletes prod's database or bucket — including when a rename
+// replacement supersedes them. Alchemy keeps applied-migration bookkeeping
+// in its own `__alchemy_migrations` table.
 const DB = Cloudflare.D1.Database(`${PROJECT.name}-db`, {
+  name: `${PROJECT.name}-db${nameSuffix}`,
   migrations: "./apps/web/migrations",
-});
+}).pipe(Alchemy.RemovalPolicy.retain(isProd));
 
 // Basin resources are skipped in local dev: the dev R2 bucket is a
 // virtual local `dev:<uuid>` name, and durable history needs a deployed stage.
@@ -34,10 +41,12 @@ const DB = Cloudflare.D1.Database(`${PROJECT.name}-db`, {
 const WarehouseBucket = isDev
   ? null
   : Cloudflare.R2.Bucket(`${PROJECT.name}-warehouse`, {
+      name: `${PROJECT.name}-warehouse${nameSuffix}`,
       forceDestroy: Boolean(process.env.PR_NAME),
-    });
+    }).pipe(Alchemy.RemovalPolicy.retain(isProd));
 // Managed snapshot expiration physically removes the data files erased rows
 // left behind; the maintenance token lets the catalog run that cleanup.
+// Retained in prod: deleting a catalog disables it on its bucket.
 const EventsCatalog = isDev
   ? null
   : Cloudflare.R2.DataCatalog(
@@ -55,7 +64,7 @@ const EventsCatalog = isDev
           },
         };
       }),
-    );
+    ).pipe(Alchemy.RemovalPolicy.retain(isProd));
 
 // Account API tokens minted by the deploy itself — no hand-managed secrets.
 // Minting requires the deploy token to have "Account API Tokens: Edit".
@@ -67,6 +76,7 @@ const EventsSinkToken = isDev
         const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
         return {
           accountId,
+          name: `${PROJECT.name}-events-sink-token${nameSuffix}`,
           policies: [
             {
               effect: "allow" as const,
@@ -88,6 +98,7 @@ const R2SqlToken = isDev
         const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
         return {
           accountId,
+          name: `${PROJECT.name}-r2-sql-token${nameSuffix}`,
           policies: [
             {
               effect: "allow" as const,
@@ -113,6 +124,7 @@ const VisitorSalt = Alchemy.Random(`${PROJECT.name}-visitor-salt`);
 const EventsStream = isDev
   ? null
   : Cloudflare.Pipelines.Stream(`${PROJECT.name}-events-stream`, {
+      name: `${PROJECT.name}_events_stream${pipelineSuffix}`,
       schema: eventsSchema as Cloudflare.Pipelines.StreamFieldsSchema,
       // No public HTTP ingest — the DO writes via the worker binding only.
       http: false,
@@ -125,6 +137,7 @@ const EventsSink = isDev
         const token = yield* EventsSinkToken!;
         const catalog = yield* EventsCatalog!;
         return {
+          name: `${PROJECT.name}_events_sink${pipelineSuffix}`,
           type: "r2_data_catalog" as const,
           catalog,
           table: { namespace: "noomers", name: "events" },
@@ -142,6 +155,7 @@ const EventsPipeline = isDev
         const stream = yield* EventsStream!;
         const sink = yield* EventsSink!;
         return {
+          name: `${PROJECT.name}_events_pipeline${pipelineSuffix}`,
           sql: Output.interpolate`INSERT INTO ${sink.name} SELECT * FROM ${stream.name}`,
         };
       }),

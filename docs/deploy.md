@@ -90,7 +90,7 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... R2_SQL_BUCKET=...   uv run sc
 
 The API token needs Basin Catalog Write + R2 Storage Write.
 `R2_SQL_BUCKET` is the stage's warehouse bucket — find it in the R2
-dashboard (the prod bucket is `noomers-noomers-warehouse-prod-qut55meehfd2yq56`).
+dashboard (the prod bucket is `noomers-warehouse`).
 The command counts the site's rows, asks for confirmation (`--yes` skips),
 row-deletes them through Basin Catalog, and verifies nothing is left.
 Managed snapshot expiration on the Data Catalog (enabled in
