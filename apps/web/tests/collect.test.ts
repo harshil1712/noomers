@@ -4,6 +4,7 @@ import { createSiteEventsStub } from "../worker/__testutils__/site-events";
 
 const { stub: siteEventsStub, namespace: siteEventsNamespace } = createSiteEventsStub();
 const siteEventsRecord = siteEventsStub.record;
+const SITE_KEY = "storage-key-0000-0000-0000-000000000002";
 const browserUserAgent =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -23,7 +24,7 @@ describe("collect endpoint", () => {
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
-          first: vi.fn().mockResolvedValue({ status: "active" }),
+          first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
         })),
       },
     };
@@ -171,7 +172,7 @@ describe("collect endpoint", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toEqual(
       expect.objectContaining({
-        site_id: "example.com",
+        site_id: SITE_KEY,
         event_type: "pageview",
         pathname: "/test",
         hostname: "example.com",
@@ -233,7 +234,7 @@ describe("page hostname normalization", () => {
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
-        first: vi.fn().mockResolvedValue({ status: "active" }),
+        first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
       })),
     },
   });
@@ -300,7 +301,7 @@ describe("waitUntil registration at route entry", () => {
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
-        first: vi.fn().mockResolvedValue({ status: "active" }),
+        first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
       })),
     },
   });

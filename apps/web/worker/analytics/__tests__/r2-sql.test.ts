@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { R2SQLAPI } from "../r2-sql";
+import r2SqlSource from "../r2-sql.ts?raw";
 
 // workerd provides a real `caches.default` that persists across tests and
 // would poison fetcher call expectations; remove it for this suite.
@@ -1304,5 +1305,76 @@ describe("query retries transient server errors", () => {
     const fetcher = vi.fn().mockResolvedValue(new Response("bad", { status: 400 }));
     await expect(api(fetcher).query("SELECT 1")).rejects.toThrow("R2 SQL query failed (400): bad");
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Basin SQL tenant-filter invariants", () => {
+  // A hostile site_id must survive quoting in every generated query — never
+  // bare — and must be applied once per physical table scan.
+  const HOSTILE_SITE = "x'y";
+  const start = new Date("2026-08-01T00:00:00.000Z");
+  const end = new Date("2026-08-02T00:00:00.000Z");
+  const ok = () =>
+    new Response(JSON.stringify({ success: true, result: { rows: [] } }), { status: 200 });
+
+  async function generatedQueries(importTable?: string): Promise<string[]> {
+    const queries: string[] = [];
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      queries.push(JSON.parse(String(init?.body)).query as string);
+      return ok();
+    });
+    const api = new R2SQLAPI(
+      "acct",
+      "bucket",
+      "token",
+      "analytics.events",
+      fetcher as typeof fetch,
+      importTable,
+    );
+    await api.getSessionMetrics(HOSTILE_SITE, start, end);
+    await api.getBasicMetrics(HOSTILE_SITE, start, end);
+    await api.getBasicMetrics(HOSTILE_SITE, start, end, {}, "event:page");
+    await api.getBasicMetrics(HOSTILE_SITE, start, end, {}, "event:page", undefined, {
+      orderBy: [{ field: "visitors", direction: "desc" }],
+      pagination: { limit: 5, offset: 0 },
+    });
+    await api.getGoalBreakdown(HOSTILE_SITE, start, end, {}, [
+      { type: "event", value: "signup", customProps: {} },
+    ]);
+    await api.getSessionBreakdown(HOSTILE_SITE, start, end, {}, "event:page");
+    await api.getSessionBreakdown(HOSTILE_SITE, start, end, {}, "event:page", undefined, {
+      orderBy: [{ field: "visitors", direction: "desc" }],
+      pagination: { limit: 5, offset: 0 },
+    });
+    return queries;
+  }
+
+  test("the escaped site_id predicate appears exactly once per table scan", async () => {
+    const single = await generatedQueries();
+    expect(single.length).toBeGreaterThan(0);
+    for (const query of single) {
+      expect(query.match(/site_id = 'x''y'/g) ?? [], query).toHaveLength(1);
+      expect(query).not.toContain("x'y");
+    }
+
+    const withImport = await generatedQueries("analytics.imports");
+    for (const query of withImport) {
+      expect(query.match(/site_id = 'x''y'/g) ?? [], query).toHaveLength(2);
+      expect(query).toContain("FROM analytics.events");
+      expect(query).toContain("FROM analytics.imports");
+      expect(query).toContain("UNION ALL");
+      expect(query).not.toContain("x'y");
+    }
+  });
+
+  test("every table scan is emitted inside deduplicatedEventsCte", () => {
+    const startIdx = r2SqlSource.indexOf("function deduplicatedEventsCte");
+    expect(startIdx).toBeGreaterThan(-1);
+    const endIdx = r2SqlSource.indexOf("\nfunction ", startIdx);
+    const body = r2SqlSource.slice(startIdx, endIdx === -1 ? undefined : endIdx);
+    const outside =
+      r2SqlSource.slice(0, startIdx) + r2SqlSource.slice(endIdx === -1 ? undefined : endIdx);
+    expect(body).toContain("FROM ${");
+    expect(outside).not.toContain("FROM ${");
   });
 });

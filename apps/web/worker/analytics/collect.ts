@@ -36,8 +36,8 @@ export type CollectEnv = Partial<
 export async function getSiteCollectionStatus(
   env: CollectEnv,
   siteId: string,
-): Promise<SiteCollectionStatus | "error"> {
-  if (!env.DB) return "error";
+): Promise<SiteCollectionStatus | { status: "error" }> {
+  if (!env.DB) return { status: "error" };
   try {
     return await new SitesRepository(env.DB).collectionStatus(siteId);
   } catch (error) {
@@ -48,22 +48,24 @@ export async function getSiteCollectionStatus(
         error: error instanceof Error ? error.message : String(error),
       }),
     );
-    return "error";
+    return { status: "error" };
   }
 }
 
 export function collectionStatusResponse(
-  status: SiteCollectionStatus | "error",
+  status: SiteCollectionStatus | { status: "error" },
   headers?: HeadersInit,
 ): Response | null {
-  if (status === "active") return null;
-  if (status === "deleted") {
-    return new Response("Site deleted", { status: 410, headers });
+  switch (status.status) {
+    case "active":
+      return null;
+    case "deleted":
+      return new Response("Site deleted", { status: 410, headers });
+    case "unknown":
+      return new Response("Site not found", { status: 404, headers });
+    default:
+      return new Response("Site registry unavailable", { status: 503, headers });
   }
-  if (status === "unknown") {
-    return new Response("Site not found", { status: 404, headers });
-  }
-  return new Response("Site registry unavailable", { status: 503, headers });
 }
 
 // Cookieless visitor/session tracking
@@ -697,8 +699,12 @@ export async function collectRequestHandler(
   if (limited && !limited.success) {
     return new Response("Rate limit exceeded", { status: 429 });
   }
-  const statusResponse = collectionStatusResponse(await getSiteCollectionStatus(env, siteId));
-  if (statusResponse) return statusResponse;
+  const collectionStatus = await getSiteCollectionStatus(env, siteId);
+  const statusResponse = collectionStatusResponse(collectionStatus);
+  if (statusResponse || collectionStatus.status !== "active") {
+    return statusResponse ?? new Response("Site registry unavailable", { status: 503 });
+  }
+  const storageSiteId = collectionStatus.siteKey;
 
   if (shouldDropBot(request)) {
     return trackingPixelResponse({ dropped: true });
@@ -741,7 +747,7 @@ export async function collectRequestHandler(
       request,
       env,
       {
-        siteId,
+        siteId: storageSiteId,
         eventType: "engagement",
         eventName: "engagement",
         eventProperties: "",
@@ -782,7 +788,7 @@ export async function collectRequestHandler(
     request,
     env,
     {
-      siteId,
+      siteId: storageSiteId,
       eventType: event.eventName ? "custom" : "pageview",
       eventName: event.eventName || "pageview",
       eventProperties: event.eventProperties,

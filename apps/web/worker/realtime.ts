@@ -29,9 +29,10 @@ export async function handleRealtime(request: Request, env: Env, url: URL): Prom
     return new Response("Forbidden", { status: 403 });
   }
   const repository = new SitesRepository(env.DB);
-  if ((await repository.collectionStatus(siteId)) !== "active") {
+  const status = await repository.collectionStatus(siteId);
+  if (status.status !== "active") {
     return new Response("Not Found", { status: 404 });
   }
   const namespace = env.SITE_EVENTS;
-  return namespace.get(namespace.idFromName(siteId)).fetch(request);
+  return namespace.get(namespace.idFromName(status.siteKey)).fetch(request);
 }

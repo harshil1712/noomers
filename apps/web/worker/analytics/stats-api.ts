@@ -564,9 +564,11 @@ export async function executeStatsQuery(
   input: unknown,
   reportingTimezone = "Etc/UTC",
   goals: Goal[] = [],
+  storageSiteId?: string,
 ) {
   const query = parseQuery(input, reportingTimezone);
   if (!sessions) throw new StatsAPIError("Basin SQL is not configured");
+  const r2SiteId = storageSiteId ?? query.site_id;
 
   const goalDimension = query.dimensions[0] === "event:goal";
   const goalFilter = query.filters?.find((f) => f[1] === "event:goal");
@@ -592,7 +594,7 @@ export async function executeStatsQuery(
       );
     }
     const result = await sessions.getGoalBreakdown(
-      query.site_id,
+      r2SiteId,
       query.start,
       query.end,
       toR2Filters(rowFilters),
@@ -748,7 +750,7 @@ export async function executeStatsQuery(
   const sessionMetrics =
     needsSessions && !dimension
       ? await sessions!.getSessionMetrics(
-          query.site_id,
+          r2SiteId,
           query.start,
           query.end,
           toR2Filters(query.filters),
@@ -757,7 +759,7 @@ export async function executeStatsQuery(
   const sessionBreakdown =
     needsSessions && dimension
       ? await sessions!.getSessionBreakdown(
-          query.site_id,
+          r2SiteId,
           query.start,
           query.end,
           toR2Filters(query.filters),
@@ -802,7 +804,7 @@ export async function executeStatsQuery(
     };
   } else if (sessions) {
     const breakdown = await sessions.getBasicMetrics(
-      query.site_id,
+      r2SiteId,
       query.start,
       query.end,
       toR2Filters(query.filters),

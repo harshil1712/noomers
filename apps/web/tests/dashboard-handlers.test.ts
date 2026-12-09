@@ -263,7 +263,7 @@ describe("dashboard handlers (ported loader tests)", () => {
   test("goals returns goals with conversions", async () => {
     await migrate();
     const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
-    await seedSite(domain);
+    const siteKey = await seedSite(domain);
     await seedGoal(domain, { name: "signup", type: "event", value: "signup" });
     const getGoalBreakdown = vi.fn().mockResolvedValue({
       visitors: 10,
@@ -278,7 +278,7 @@ describe("dashboard handlers (ported loader tests)", () => {
       url(`goals?site=${domain}&interval=7d`),
     );
     expect(res.status).toBe(200);
-    expect(getGoalBreakdown).toHaveBeenCalledWith(domain, expect.any(Date), expect.any(Date), {}, [
+    expect(getGoalBreakdown).toHaveBeenCalledWith(siteKey, expect.any(Date), expect.any(Date), {}, [
       expect.objectContaining({ name: "signup", type: "event", value: "signup" }),
     ]);
     const body = await res.json<{
@@ -293,6 +293,47 @@ describe("dashboard handlers (ported loader tests)", () => {
     expect(body.goals[0].conversions).toBe(4);
     expect(body.goals[0].totalConversions).toBe(7);
     expect(body.goals[0].conversionRate).toBe(40);
+  });
+
+  test("stats, timeseries and cards query Basin SQL by site_key when D1 is bound", async () => {
+    await migrate();
+    const domain = `k${crypto.randomUUID().slice(0, 8)}.dev`;
+    const siteKey = await seedSite(domain);
+    const env = { DB: (await import("cloudflare:test")).env.DB } as unknown as Env;
+    const c = (analytics: Partial<R2SQLAPI>) => ({
+      env,
+      sessionAnalytics: () => analytics as R2SQLAPI,
+    });
+    const getSessionMetrics = vi.fn().mockResolvedValue({
+      views: 0,
+      visitors: 0,
+      visits: 0,
+      bounces: 0,
+      averageVisitDuration: null,
+    });
+    await stats(c({ getSessionMetrics }), url(`stats?site=${domain}&interval=7d`));
+    expect(getSessionMetrics).toHaveBeenCalledWith(siteKey, expect.any(Date), expect.any(Date), {});
+    const getSessionBreakdown = vi.fn().mockResolvedValue({ rows: [] });
+    await timeseries(c({ getSessionBreakdown }), url(`timeseries?site=${domain}&interval=7d`));
+    expect(getSessionBreakdown).toHaveBeenCalledWith(
+      siteKey,
+      expect.any(Date),
+      expect.any(Date),
+      {},
+      "time:day",
+      expect.any(Array),
+    );
+    const getBasicMetrics = vi.fn().mockResolvedValue({ rows: [] });
+    await cardBreakdown(c({ getBasicMetrics }), url(`paths?site=${domain}&interval=7d`), "paths");
+    expect(getBasicMetrics).toHaveBeenCalledWith(
+      siteKey,
+      expect.any(Date),
+      expect.any(Date),
+      {},
+      "event:page",
+      undefined,
+      expect.anything(),
+    );
   });
 
   test("mutateGoal create/delete round trip", async () => {

@@ -4,9 +4,10 @@ import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { migrate, seedSite } from "./helpers";
 
 describe("Plausible compatibility routes", () => {
+  let siteKey: string;
   beforeAll(async () => {
     await migrate();
-    await seedSite("example.com");
+    siteKey = await seedSite("example.com");
   });
 
   test("exposes the health endpoint", async () => {
@@ -28,9 +29,10 @@ describe("Plausible compatibility routes", () => {
     );
 
     expect(response.status).toBe(200);
-    // the durable buffer actually recorded the event for realtime
+    // the durable buffer actually recorded the event for realtime, keyed by
+    // the site's storage identity rather than its public domain
     const ns = env.SITE_EVENTS!;
-    const rt = await ns.get(ns.idFromName("example.com")).realtime();
+    const rt = await ns.get(ns.idFromName(siteKey)).realtime();
     expect(rt.pageviews30m).toBeGreaterThan(0);
   });
 });

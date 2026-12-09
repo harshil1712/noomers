@@ -7,10 +7,14 @@ import { createSiteEventsStub } from "../../__testutils__/site-events";
 
 const { stub: siteEventsStub, namespace: siteEventsNamespace } = createSiteEventsStub();
 
+// The storage identity recorded on events — deliberately distinct from the
+// request's `sid` domain so tests catch identity leaks.
+const ACTIVE_SITE_KEY = "storage-key-0000-0000-0000-000000000001";
+
 const activeSitesDatabase = {
   prepare: vi.fn(() => ({
     bind: vi.fn().mockReturnThis(),
-    first: vi.fn().mockResolvedValue({ status: "active" }),
+    first: vi.fn().mockResolvedValue({ status: "active", site_key: ACTIVE_SITE_KEY }),
   })),
 } as unknown as D1Database;
 
@@ -196,7 +200,7 @@ describe("collectRequestHandler", () => {
     // verify data shows up in the right place
     expect((siteEventsStub.record as Mock).mock.calls[0][0]).toMatchObject({
       schema_version: 2,
-      site_id: "example.com",
+      site_id: ACTIVE_SITE_KEY,
       event_type: "pageview",
       event_name: "pageview",
       hostname: "example.com",
@@ -503,7 +507,7 @@ describe("collectRequestHandler", () => {
         schema_version: 2,
         event_id: expect.any(String),
         received_at: new Date().toISOString(),
-        site_id: "example.com",
+        site_id: ACTIVE_SITE_KEY,
         event_type: "custom",
         event_name: "Signup",
         event_properties: JSON.stringify({ plan: "pro" }),
@@ -1184,7 +1188,7 @@ describe("hostname allowlist", () => {
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
-          first: vi.fn(async () => ({ status: "active" })),
+          first: vi.fn(async () => ({ status: "active", site_key: ACTIVE_SITE_KEY })),
         })),
       },
     }) as unknown as Env;
@@ -1294,5 +1298,20 @@ describe("ordered ingest", () => {
     );
     expect(response.status).toBe(500);
     expect(siteEventsStub.record).not.toHaveBeenCalled();
+  });
+
+  test("addresses the Durable Object by site_key, not the request domain", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const idFromName = vi.spyOn(siteEventsNamespace, "idFromName");
+    siteEventsStub.record.mockClear();
+    const response = await handleCollectRequest(
+      generateRequestParams({}) as never,
+      ingestEnv(send),
+    );
+    expect(response.status).toBe(200);
+    expect(idFromName).toHaveBeenCalledWith(ACTIVE_SITE_KEY);
+    expect(idFromName).not.toHaveBeenCalledWith("example.com");
+    expect(send.mock.calls[0][0][0]).toEqual(expect.objectContaining({ site_id: ACTIVE_SITE_KEY }));
+    idFromName.mockRestore();
   });
 });

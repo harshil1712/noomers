@@ -29,12 +29,19 @@ export type Ctx = {
   sessionAnalytics: Analytics;
 };
 
-async function siteTimezone(env: Env, site: string): Promise<string> {
+async function resolveSiteContext(
+  env: Env,
+  site: string,
+): Promise<{ timezone: string; siteKey: string }> {
   try {
-    return (await new SitesRepository(env.DB).get(site))?.timezone || "Etc/UTC";
+    const record = await new SitesRepository(env.DB).get(site);
+    if (record) {
+      return { timezone: record.timezone || "Etc/UTC", siteKey: record.siteKey };
+    }
   } catch {
-    return "Etc/UTC";
+    // Fall back when D1 is unavailable (e.g. unit-test stubs).
   }
+  return { timezone: "Etc/UTC", siteKey: site };
 }
 
 function dateRange(interval: string, tz: string): { startDate: Date; endDate: Date } | null {
@@ -70,7 +77,7 @@ async function breakdown(
   if (extraParams) {
     for (const [k, v] of Object.entries(extraParams)) url.searchParams.set(k, v);
   }
-  const tz = await siteTimezone(c.env, site);
+  const { timezone: tz, siteKey } = await resolveSiteContext(c.env, site);
   const filters = getFiltersFromSearchParams(url.searchParams);
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -91,7 +98,7 @@ async function breakdown(
   const rows = isVisit
     ? (
         await analytics.getSessionBreakdown(
-          site,
+          siteKey,
           startDate,
           endDate,
           filters,
@@ -102,7 +109,7 @@ async function breakdown(
       ).rows
     : (
         await analytics.getBasicMetrics(
-          site,
+          siteKey,
           startDate,
           endDate,
           filters,
@@ -158,7 +165,7 @@ export async function listSites(c: Ctx) {
 /** GET /api/dashboard/stats */
 export async function stats(c: Ctx, request: Request) {
   const { interval, site } = paramsFromUrl(request.url);
-  const tz = await siteTimezone(c.env, site);
+  const { timezone: tz, siteKey } = await resolveSiteContext(c.env, site);
   const filters = getFiltersFromSearchParams(searchParams(request));
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -175,8 +182,8 @@ export async function stats(c: Ctx, request: Request) {
   const span = endDate.getTime() - startDate.getTime();
   const prevStart = new Date(startDate.getTime() - span);
   const [m, prev] = await Promise.all([
-    analytics.getSessionMetrics(site, startDate, endDate, filters),
-    analytics.getSessionMetrics(site, prevStart, startDate, filters),
+    analytics.getSessionMetrics(siteKey, startDate, endDate, filters),
+    analytics.getSessionMetrics(siteKey, prevStart, startDate, filters),
   ]);
   return Response.json({ ...toStatsMetrics(m), previous: toStatsMetrics(prev) });
 }
@@ -184,7 +191,7 @@ export async function stats(c: Ctx, request: Request) {
 /** GET /api/dashboard/timeseries */
 export async function timeseries(c: Ctx, request: Request) {
   const { interval, site } = paramsFromUrl(request.url);
-  const tz = await siteTimezone(c.env, site);
+  const { timezone: tz, siteKey } = await resolveSiteContext(c.env, site);
   const filters = getFiltersFromSearchParams(searchParams(request));
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -193,7 +200,7 @@ export async function timeseries(c: Ctx, request: Request) {
   const buckets = getTimeBuckets(dimension, startDate, endDate, tz);
   const { rows } = await c
     .sessionAnalytics()
-    .getSessionBreakdown(site, startDate, endDate, filters, dimension, buckets);
+    .getSessionBreakdown(siteKey, startDate, endDate, filters, dimension, buckets);
   const byLabel = new Map(rows.map((row) => [row.dimension, row]));
   return Response.json({
     chartData: buckets.map((bucket) => {
@@ -211,7 +218,7 @@ export async function timeseries(c: Ctx, request: Request) {
 /** GET /api/dashboard/goals */
 export async function goals(c: Ctx, request: Request) {
   const { interval, site } = paramsFromUrl(request.url);
-  const tz = await siteTimezone(c.env, site);
+  const { timezone: tz, siteKey } = await resolveSiteContext(c.env, site);
   const filters = getFiltersFromSearchParams(searchParams(request));
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -219,7 +226,7 @@ export async function goals(c: Ctx, request: Request) {
   const repository = new GoalsRepository(c.env.DB);
   const goalList = await repository.list(site);
   const analytics = c.sessionAnalytics();
-  const result = await analytics.getGoalBreakdown(site, startDate, endDate, filters, goalList);
+  const result = await analytics.getGoalBreakdown(siteKey, startDate, endDate, filters, goalList);
   return Response.json({
     goals: goalList.map((goal, index) => ({
       ...goal,

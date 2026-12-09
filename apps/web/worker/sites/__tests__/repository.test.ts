@@ -26,17 +26,21 @@ describe("SitesRepository", () => {
     });
 
     expect(site.domain).toBe("example.com");
+    expect(site.siteKey).toBeTruthy();
+    expect(site.siteKey).not.toBe(site.trackerId);
     expect(site.trackerId).toBeTruthy();
     expect(site.timezone).toBe("Europe/London");
     expect(site.trackerScriptConfiguration.outbound_links).toBe(true);
     expect(site.trackerScriptConfiguration.file_downloads).toBe(false);
     expect(bind).toHaveBeenCalledWith(
       "example.com",
+      site.siteKey,
       site.trackerId,
       "Europe/London",
       JSON.stringify(site.trackerScriptConfiguration),
     );
-    expect(siteResponse(site)).toMatchObject({
+    const response = siteResponse(site);
+    expect(response).toMatchObject({
       domain: "example.com",
       custom_properties: [],
       tracker_script_configuration: {
@@ -44,11 +48,13 @@ describe("SitesRepository", () => {
         outbound_links: true,
       },
     });
+    expect(JSON.stringify(response)).not.toContain(site.siteKey);
   });
 
   test("hydrates defaults around stored tracker settings", async () => {
     first.mockResolvedValue({
       domain: "example.com",
+      site_key: "key-1",
       tracker_id: "tracker-1",
       timezone: "Etc/UTC",
       tracker_script_configuration: '{"form_submissions":true}',
@@ -57,6 +63,7 @@ describe("SitesRepository", () => {
 
     const site = await repository.get("EXAMPLE.COM");
     expect(bind).toHaveBeenCalledWith("example.com");
+    expect(site?.siteKey).toBe("key-1");
     expect(site?.trackerScriptConfiguration).toMatchObject({
       form_submissions: true,
       outbound_links: false,
@@ -64,19 +71,51 @@ describe("SitesRepository", () => {
     expect(site?.customProperties).toEqual(["author", "title"]);
   });
 
-  test.each(["active", "deleted", "unknown"] as const)(
-    "reports %s collection status",
-    async (status) => {
-      first.mockResolvedValue({ status });
-      await expect(repository.collectionStatus("EXAMPLE.COM")).resolves.toBe(status);
-      expect(bind).toHaveBeenCalledWith("example.com");
-    },
-  );
+  test("rejects rows missing a site_key", async () => {
+    first.mockResolvedValue({
+      domain: "example.com",
+      site_key: null,
+      tracker_id: "tracker-1",
+      timezone: "Etc/UTC",
+      tracker_script_configuration: "{}",
+      custom_properties: "[]",
+    });
+
+    await expect(repository.get("example.com")).rejects.toThrow("missing site_key");
+  });
+
+  test("reports active collection status with its site_key", async () => {
+    first.mockResolvedValue({ status: "active", site_key: "key-1" });
+    await expect(repository.collectionStatus("EXAMPLE.COM")).resolves.toEqual({
+      status: "active",
+      siteKey: "key-1",
+    });
+    expect(bind).toHaveBeenCalledWith("example.com");
+  });
+
+  test.each(["deleted", "unknown"] as const)("reports %s collection status", async (status) => {
+    first.mockResolvedValue({ status, site_key: null });
+    await expect(repository.collectionStatus("EXAMPLE.COM")).resolves.toEqual({ status });
+    expect(bind).toHaveBeenCalledWith("example.com");
+  });
+
+  test("reports unknown status for invalid domains without hitting D1", async () => {
+    await expect(repository.collectionStatus("https://example.com")).resolves.toEqual({
+      status: "unknown",
+    });
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  test("rejects active rows missing a site_key", async () => {
+    first.mockResolvedValue({ status: "active", site_key: null });
+    await expect(repository.collectionStatus("example.com")).rejects.toThrow("missing site_key");
+  });
 
   test("returns stable forward pagination cursors", async () => {
     all.mockResolvedValue({
       results: ["a.com", "b.com", "c.com"].map((domain) => ({
         domain,
+        site_key: `key-${domain}`,
         tracker_id: `tracker-${domain}`,
         timezone: "Etc/UTC",
         tracker_script_configuration: "{}",
@@ -85,6 +124,7 @@ describe("SitesRepository", () => {
 
     const page = await repository.list({ limit: 2 });
     expect(page.sites.map((site) => site.domain)).toEqual(["a.com", "b.com"]);
+    expect(page.sites[0].siteKey).toBe("key-a.com");
     expect(page.after).toBe("b.com");
     expect(page.before).toBeNull();
   });
@@ -108,6 +148,7 @@ describe("SitesRepository", () => {
   test("rejects domain renames before mutating D1", async () => {
     first.mockResolvedValue({
       domain: "example.com",
+      site_key: "key-1",
       tracker_id: "tracker-1",
       timezone: "Etc/UTC",
       tracker_script_configuration: "{}",
@@ -121,9 +162,10 @@ describe("SitesRepository", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  test("partial update preserves tracker config", async () => {
+  test("partial update preserves tracker config and site_key", async () => {
     const existing = {
       domain: "example.com",
+      site_key: "key-1",
       tracker_id: "tracker-1",
       timezone: "Europe/Berlin",
       tracker_script_configuration: JSON.stringify({
@@ -138,6 +180,7 @@ describe("SitesRepository", () => {
       trackerScriptConfiguration: { file_downloads: true },
     });
 
+    expect(site?.siteKey).toBe("key-1");
     expect(site?.timezone).toBe("Europe/Berlin");
     expect(site?.trackerScriptConfiguration.outbound_links).toBe(true);
     expect(site?.trackerScriptConfiguration.file_downloads).toBe(true);
@@ -153,12 +196,14 @@ describe("SitesRepository", () => {
   test("update without a timezone keeps the stored value", async () => {
     first.mockResolvedValue({
       domain: "example.com",
+      site_key: "key-1",
       tracker_id: "tracker-1",
       timezone: "Etc/UTC",
       tracker_script_configuration: "{}",
       custom_properties: "[]",
     });
     const site = await repository.update("example.com", {});
+    expect(site?.siteKey).toBe("key-1");
     expect(site?.timezone).toBe("Etc/UTC");
     expect(bind).toHaveBeenCalledWith(
       "example.com",
@@ -196,7 +241,9 @@ describe("SitesRepository", () => {
     await expect(deletionRepository.delete("example.com")).resolves.toBe(true);
     expect(batch).toHaveBeenCalledOnce();
     expect(prepare).toHaveBeenCalledWith(
-      expect.stringContaining("INSERT OR IGNORE INTO site_tombstones"),
+      expect.stringContaining(
+        "INSERT OR IGNORE INTO site_tombstones (domain, site_key, deleted_at)",
+      ),
     );
     expect(prepare).toHaveBeenCalledWith("DELETE FROM custom_properties WHERE site_id = ?");
   });

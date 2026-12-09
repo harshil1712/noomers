@@ -31,17 +31,32 @@ describe("D1 migration baseline", () => {
 
     const goalColumns = await env.DB.prepare("PRAGMA table_info(goals)").all<{ name: string }>();
     expect(goalColumns.results.map((r) => r.name)).toContain("currency");
+
+    const siteColumns = await env.DB.prepare("PRAGMA table_info(sites)").all<{ name: string }>();
+    expect(siteColumns.results.map((r) => r.name)).toContain("site_key");
+    const tombstoneColumns = await env.DB.prepare("PRAGMA table_info(site_tombstones)").all<{
+      name: string;
+    }>();
+    expect(tombstoneColumns.results.map((r) => r.name)).toContain("site_key");
+
+    const siteIndexes = await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sites'",
+    ).all<{ name: string }>();
+    expect(siteIndexes.results.map((r) => r.name)).toContain("sites_site_key_idx");
   });
 
-  test("site deletion records a tombstone", async () => {
+  test("site deletion records a tombstone with its site_key", async () => {
     const domain = "deleteme.example";
     const repository = new SitesRepository(env.DB);
-    await repository.create({ domain });
+    const site = await repository.create({ domain });
     await expect(repository.delete(domain)).resolves.toBe(true);
 
-    const tombstone = await env.DB.prepare("SELECT domain FROM site_tombstones WHERE domain = ?")
+    const tombstone = await env.DB.prepare(
+      "SELECT domain, site_key FROM site_tombstones WHERE domain = ?",
+    )
       .bind(domain)
-      .first();
+      .first<{ domain: string; site_key: string }>();
     expect(tombstone).toBeTruthy();
+    expect(tombstone?.site_key).toBe(site.siteKey);
   });
 });
