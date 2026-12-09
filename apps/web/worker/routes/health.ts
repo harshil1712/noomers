@@ -9,5 +9,5 @@ export function handleHealth() {
 }
 
 export function handleReady(c: Context<{ Bindings: Env }>) {
-  return handleReadiness(c.req.raw, c.env);
+  return handleReadiness(c.env);
 }

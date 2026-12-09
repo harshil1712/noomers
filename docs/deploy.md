@@ -6,27 +6,26 @@ provision prod resources (custom domains, the real Turnstile widget, the email
 sending subdomain). They are **not** a manual deploy path: production still
 ships only through a merged PR (see `deploy` skill / AGENTS.md rule 1).
 
-Production secrets go in the GitHub `production` environment
-(restricted to `main`); preview secrets are repository secrets. An environment secret
-overrides a repository secret of the same name, so both tokens are `CLOUDFLARE_API_TOKEN`.
+Production-only secrets go in the GitHub `production` environment (restricted to `main`).
+`CLOUDFLARE_API_TOKEN` is a single repository secret shared by the Preview and production
+workflows; the production job reads it because an environment without a secret of that name
+falls back to the repository secret.
 
-Two account-owned Cloudflare API tokens (Manage Account → Account API Tokens). Put the
+One account-owned Cloudflare API token (Manage Account → Account API Tokens). Put the
 Account permissions in a policy whose resource is the account and the Zone permissions in a
 separate policy on your zone; account permissions inside a zone policy grant nothing.
 `scripts/cf-token-preflight.sh` (first deploy step) names any missing permission.
 
-| Permission                                     | Production | Preview |
-| ---------------------------------------------- | ---------- | ------- |
-| Account · Workers Scripts · Write              | ✓          | ✓       |
-| Account · D1 · Write                           | ✓          | ✓       |
-| Account · Workers R2 Storage · Write           | ✓          | ✓       |
-| Account · Secrets Store · Write                | ✓          | ✓       |
-| Account · Account API Tokens · Edit            | ✓          | ✓       |
-| Account · Cloudflare Turnstile · Write         | ✓          | —       |
-| Account · Email Sending · Write                | ✓          | —       |
-| Zone `<domain>` · Workers Routes · Write       | ✓          | —       |
-| Zone `<domain>` · Zone · Read                  | ✓          | —       |
-| Zone `<domain>` · Dynamic URL Redirects · Edit | ✓          | —       |
+- Account · Workers Scripts · Write
+- Account · D1 · Write
+- Account · Workers R2 Storage · Write
+- Account · Secrets Store · Write
+- Account · Account API Tokens · Edit
+- Account · Cloudflare Turnstile · Write
+- Account · Email Sending · Write
+- Zone `<domain>` · Workers Routes · Write
+- Zone `<domain>` · Zone · Read
+- Zone `<domain>` · Dynamic URL Redirects · Edit
 
 Use **Workers Scripts · Write** even though the dashboard labels it Legacy (no deprecation
 date; Cloudflare promises advance notice), not the new Workers Admin/Editor roles: per
@@ -36,7 +35,7 @@ accept only Workers Scripts Write. Secrets Store is for Alchemy's state store
 
 | Secret                                      | Scope                                                                         | Notes                                         |
 | ------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`                      | see the token table above                                                     | prod: environment; preview: repo              |
+| `CLOUDFLARE_API_TOKEN`                      | see the token table above                                                     | Repository secret, shared by preview and prod |
 | `CLOUDFLARE_ACCOUNT_ID`                     | Account ID (dashboard → overview)                                             |                                               |
 | `CLOUDFLARE_ZONE_ID`                        | Zone ID for the apex domain                                                   | Prod only — Turnstile + Email                 |
 | `WORKERS_DEV_SUBDOMAIN`                     | your `*.workers.dev` subdomain                                                | Used to build preview URLs                    |
@@ -52,11 +51,12 @@ PR gets a preview.
 Alchemy state lives in the account (`Cloudflare.state()`: the `alchemy-state-store` Worker
 plus its Secrets Store secrets), so no extra state secrets are needed.
 
-PR previews need only `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` + `WORKERS_DEV_SUBDOMAIN`.
+PR previews need `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` + `WORKERS_DEV_SUBDOMAIN`
+as required repository secrets — the Preview job fails without them.
 
 ## noomers resources
 
-On top of the table above the deploy token also needs, because
+On top of the table above the token also needs, because
 `alchemy.run.ts` provisions the analytics pipeline:
 
 | Permission                                     | Why                                   |
@@ -102,8 +102,14 @@ Managed snapshot expiration on the Data Catalog (enabled in
   Pipelines is down collection returns 500 and the tracker does not retry,
   so those events are lost.
 - After the first deploy, check `https://app.<domain>/api/health/ready`
-  returns `ready` before pointing real sites at it.
+  returns `ready` before pointing real sites at it. It's public and
+  per-IP rate-limited; it reports only overall status and per-component
+  ok flags — failures are logged to Workers Observability, not the body.
 - Set `OWNER_ADMIN_EMAIL` before the public URL is live, or the first
   stranger to sign up becomes admin.
 - Optional: if a site sees collection abuse, add a Cloudflare WAF
   rate-limiting rule on `/collect` (not provisioned).
+- The `Uptime` workflow probes `/api/health/ready` every 30 minutes; a
+  failed scheduled run emails the repo owner (GitHub's default). GitHub
+  disables scheduled workflows after 60 days without repo activity —
+  re-enable it from the Actions tab if that happens.

@@ -64,16 +64,15 @@ jobs:
           DOMAIN: ${{ steps.cfg.outputs.domain }}
         run: |
           set -e
-          probe() { curl -s -o /dev/null -w "%{http_code}" --retry 6 --retry-delay 10 --retry-all-errors --max-time 20 "$1"; }
-          c=$(probe "https://$DOMAIN/"); [ "$c" = 200 ] || exit 1
-          c=$(probe "https://app.$DOMAIN/api/health"); [ "$c" = 200 ] || exit 1
+          for u in "https://$DOMAIN/" "https://app.$DOMAIN/api/health/ready"; do
+            curl -sS -o /dev/null --fail --retry 6 --retry-delay 10 --retry-all-errors --max-time 20 "$u"
+          done
       - name: Roll back on smoke failure
         if: failure() && steps.smoke.outcome == 'failure'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          fail=0
           for w in noomers-web noomers-site; do
             var="VER_${w//-/_}"; prev="${!var}"
             cur=$(npx wrangler deployments status --name "$w" --json 2>/dev/null \
@@ -81,13 +80,11 @@ jobs:
             if [ "$cur" = "$prev" ]; then
               echo "$w: unchanged (${cur:-none}) — skipped"
             elif [ -z "$prev" ]; then
-              echo "$w: FAILED — no recorded version to roll back to (live: ${cur:-none})"; fail=1
+              echo "$w: FAILED — no recorded version to roll back to (live: ${cur:-none})"
+            elif npx wrangler rollback "$prev" --name "$w" -m "smoke failed: run $GITHUB_RUN_ID" -y; then
+              echo "$w: rolled back to $prev"
             else
-              if npx wrangler rollback "$prev" --name "$w" -m "smoke failed: run $GITHUB_RUN_ID" -y; then
-                echo "$w: rolled back to $prev"
-              else
-                echo "$w: FAILED — rollback command failed"; fail=1
-              fi
+              echo "$w: FAILED — rollback command failed"
             fi
           done
           exit 1

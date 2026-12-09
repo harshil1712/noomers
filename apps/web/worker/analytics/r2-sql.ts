@@ -357,14 +357,18 @@ export class R2SQLAPI {
     if (hit) {
       return (await hit.json()) as Row[];
     }
-    const response = await this.fetcher.call(globalThis, this.endpoint, {
+    const request: RequestInit = {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.apiToken}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ warehouse: this.warehouse, query }),
-    });
+    };
+    let response = await this.fetcher.call(globalThis, this.endpoint, request);
+    if (response.status >= 500) {
+      response = await this.fetcher.call(globalThis, this.endpoint, request);
+    }
     if (!response.ok) {
       throw new Error(`R2 SQL query failed (${response.status}): ${await response.text()}`);
     }

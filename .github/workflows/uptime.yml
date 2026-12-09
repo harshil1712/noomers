@@ -1,0 +1,19 @@
+name: Uptime
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    # no `environment:` — scheduled runs must not create deployment records;
+    # a failed run emails the repo owner, which is the alerting mechanism
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - name: Probe readiness
+        run: |
+          DOMAIN=$(grep -o 'domain: "[^"]*"' project.config.ts | head -1 | cut -d'"' -f2)
+          curl -sS --fail-with-body --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 \
+            "https://app.$DOMAIN/api/health/ready"

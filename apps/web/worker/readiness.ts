@@ -1,17 +1,18 @@
-import { requireAPIKey } from "./api/auth";
 import { SitesRepository } from "./sites/repository";
 
-export async function handleReadiness(request: Request, env: Env): Promise<Response> {
-  const unauthorized = await requireAPIKey(request, env, "sites");
-  if (unauthorized) return unauthorized;
+function logCheckFailure(check: string, message: string) {
+  console.error(JSON.stringify({ level: "error", check, message }));
+}
 
-  const checks: Record<string, { ok: boolean; detail?: string }> = {};
+export async function handleReadiness(env: Env): Promise<Response> {
+  const checks: Record<string, { ok: boolean }> = {};
 
   try {
     await new SitesRepository(env.DB).list();
     checks.d1 = { ok: true };
   } catch (e) {
-    checks.d1 = { ok: false, detail: String(e) };
+    checks.d1 = { ok: false };
+    logCheckFailure("d1", String(e));
   }
 
   if (env.R2_SQL_TOKEN && env.R2_SQL_BUCKET) {
@@ -31,9 +32,11 @@ export async function handleReadiness(request: Request, env: Env): Promise<Respo
           }),
         },
       );
-      checks.basin = { ok: res.ok, detail: `status ${res.status}` };
+      checks.basin = { ok: res.ok };
+      if (!res.ok) logCheckFailure("basin", `status ${res.status}`);
     } catch (e) {
-      checks.basin = { ok: false, detail: String(e) };
+      checks.basin = { ok: false };
+      logCheckFailure("basin", String(e));
     }
   }
 
