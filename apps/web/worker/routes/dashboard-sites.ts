@@ -41,7 +41,8 @@ export async function updateDashboardSite(c: Ctx, request: Request, domain: stri
   const body = await readJsonBody(request, patchBody);
   if (body instanceof Response) return body;
   try {
-    const site = await new SitesRepository(c.env.DB).update(domain, {
+    const repo = new SitesRepository(c.env.DB);
+    const site = await repo.update(domain, {
       timezone: body.timezone,
     });
     return site

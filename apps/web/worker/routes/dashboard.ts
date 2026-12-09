@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Hono } from "hono";
-import { createAuth } from "../auth";
+import { authorizeDashboard, authorizeSite, getSessionUser, type SessionUser } from "../authz";
 import { sessionAnalyticsFactory } from "../lib/context";
 import { getFiltersFromSearchParams, paramsFromUrl } from "../lib/utils";
 import {
@@ -27,21 +27,27 @@ export type Analytics = () => R2SQLAPI;
 export type Ctx = {
   env: Env;
   sessionAnalytics: Analytics;
+  user?: SessionUser;
 };
 
 async function resolveSiteContext(
-  env: Env,
+  c: Ctx,
   site: string,
-): Promise<{ timezone: string; siteKey: string }> {
+): Promise<{ timezone: string; siteKey: string } | Response> {
+  let resolved = { timezone: "Etc/UTC", siteKey: site };
   try {
-    const record = await new SitesRepository(env.DB).get(site);
+    const record = await new SitesRepository(c.env.DB).get(site);
     if (record) {
-      return { timezone: record.timezone || "Etc/UTC", siteKey: record.siteKey };
+      resolved = { timezone: record.timezone || "Etc/UTC", siteKey: record.siteKey };
     }
   } catch {
     // Fall back when D1 is unavailable (e.g. unit-test stubs).
   }
-  return { timezone: "Etc/UTC", siteKey: site };
+  if (c.user) {
+    const auth = authorizeSite(c.user, resolved.siteKey);
+    if (!auth.ok) return Response.json({ error: auth.message }, { status: auth.status });
+  }
+  return resolved;
 }
 
 function dateRange(interval: string, tz: string): { startDate: Date; endDate: Date } | null {
@@ -77,7 +83,9 @@ async function breakdown(
   if (extraParams) {
     for (const [k, v] of Object.entries(extraParams)) url.searchParams.set(k, v);
   }
-  const { timezone: tz, siteKey } = await resolveSiteContext(c.env, site);
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const { timezone: tz, siteKey } = siteCtx;
   const filters = getFiltersFromSearchParams(url.searchParams);
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -165,7 +173,9 @@ export async function listSites(c: Ctx) {
 /** GET /api/dashboard/stats */
 export async function stats(c: Ctx, request: Request) {
   const { interval, site } = paramsFromUrl(request.url);
-  const { timezone: tz, siteKey } = await resolveSiteContext(c.env, site);
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const { timezone: tz, siteKey } = siteCtx;
   const filters = getFiltersFromSearchParams(searchParams(request));
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -191,7 +201,9 @@ export async function stats(c: Ctx, request: Request) {
 /** GET /api/dashboard/timeseries */
 export async function timeseries(c: Ctx, request: Request) {
   const { interval, site } = paramsFromUrl(request.url);
-  const { timezone: tz, siteKey } = await resolveSiteContext(c.env, site);
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const { timezone: tz, siteKey } = siteCtx;
   const filters = getFiltersFromSearchParams(searchParams(request));
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -218,7 +230,9 @@ export async function timeseries(c: Ctx, request: Request) {
 /** GET /api/dashboard/goals */
 export async function goals(c: Ctx, request: Request) {
   const { interval, site } = paramsFromUrl(request.url);
-  const { timezone: tz, siteKey } = await resolveSiteContext(c.env, site);
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const { timezone: tz, siteKey } = siteCtx;
   const filters = getFiltersFromSearchParams(searchParams(request));
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -333,13 +347,14 @@ export const dashboardApi = new Hono<{
   Variables: { ctx: Ctx; userId: string };
 }>()
   .use("/api/dashboard/*", async (c, next) => {
-    const session = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers });
-    if (!session?.user) return c.json({ error: "Unauthorized" }, 401);
-    if (session.user.role !== "admin") return c.json({ error: "Forbidden" }, 403);
-    c.set("userId", session.user.id);
+    const user = await getSessionUser(c.req.raw, c.env);
+    const auth = authorizeDashboard(user);
+    if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+    c.set("userId", auth.user.id);
     c.set("ctx", {
       env: c.env,
       sessionAnalytics: sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
+      user: auth.user,
     });
     await next();
   })

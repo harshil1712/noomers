@@ -767,7 +767,7 @@ describe("collectRequestHandler", () => {
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
-          first: vi.fn().mockResolvedValue({ status: "active" }),
+          first: vi.fn().mockResolvedValue({ status: "active", site_key: ACTIVE_SITE_KEY }),
         })),
         batch: vi.fn().mockRejectedValue(new Error("D1 offline")),
       },
