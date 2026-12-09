@@ -29,7 +29,13 @@ const DB = Cloudflare.D1.Database(`${PROJECT.name}-db`, {
 
 // Basin resources are skipped in local dev: the dev R2 bucket is a
 // virtual local `dev:<uuid>` name, and durable history needs a deployed stage.
-const WarehouseBucket = isDev ? null : Cloudflare.R2.Bucket(`${PROJECT.name}-warehouse`);
+// PR previews empty their bucket on destroy (the catalog leaves Iceberg
+// files behind); every other stage keeps R2's refusal to delete data.
+const WarehouseBucket = isDev
+  ? null
+  : Cloudflare.R2.Bucket(`${PROJECT.name}-warehouse`, {
+      forceDestroy: Boolean(process.env.PR_NAME),
+    });
 // Managed snapshot expiration physically removes the data files erased rows
 // left behind; the maintenance token lets the catalog run that cleanup.
 const EventsCatalog = isDev
@@ -284,8 +290,10 @@ export const Site = Cloudflare.Website.Astro(`${PROJECT.name}-site`, {
   // Absolute: the dev child spawns with cwd=rootDir; a relative path would
   // resolve twice (apps/site/apps/site) and astro loses src/pages.
   rootDir: fileURLToPath(new URL("./apps/site", import.meta.url)),
-  // static site: no Astro sessions, so no auto-provisioned KV namespace
-  sessionKVBindingName: false,
+  // Alchemy defaults Astro to server output (pages rendered in the Worker,
+  // so `_headers` never reaches the HTML); static deploys assets only.
+  astro: { output: "static" },
+  assets: { notFoundHandling: "404-page" },
   domain:
     isProd && !PREVIEW_NAME
       ? { name: PROJECT.domain, redirects: [`www.${PROJECT.domain}`] }
