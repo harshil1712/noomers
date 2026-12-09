@@ -35,7 +35,8 @@ jobs:
           W="https://pr-${{ github.event.pull_request.number }}-noomers-web.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev"
           S="https://pr-${{ github.event.pull_request.number }}-noomers-site.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev"
           for u in "$W/api/health/ready" "$W/tracker.js" "$W/sign-in" "$S/"; do
-            code=$(curl -sS --retry 3 -o /dev/null -w "%{http_code}" --max-time 30 "$u")
+            # same retry window as the prod smoke: a fresh stage's Basin can 503 for a few seconds
+            code=$(curl -sS --retry 6 --retry-delay 10 --retry-all-errors -o /dev/null -w "%{http_code}" --max-time 30 "$u")
             echo "$u -> $code"
             test "$code" = "200"
           done
