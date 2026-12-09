@@ -40,7 +40,6 @@
     // any token, so sign-up tests need no real widget.
     "TURNSTILE_SECRET_KEY": "1x0000000000000000000000000000000AA",
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
-    "VISITOR_SALT": "test-salt",
     "SERVER_EVENTS_TOKEN": "",
     "CF_ACCOUNT_ID": "test-account",
     "CF_TRACKER_SCRIPT_NAME": "",

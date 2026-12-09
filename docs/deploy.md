@@ -68,7 +68,7 @@ On top of the table above the token also needs, because
 
 ### Additional secrets (noomers analytics)
 
-`alchemy.run.ts` mints `BETTER_AUTH_SECRET`, `VISITOR_SALT`, the Basin SQL
+`alchemy.run.ts` mints `BETTER_AUTH_SECRET`, the Basin SQL
 token (`R2_SQL_TOKEN`) and the Data Catalog sink token, and derives
 `CF_ACCOUNT_ID` and `R2_SQL_BUCKET` from the provisioned account and bucket —
 none of these are secrets you set.

@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { collectRequestHandler } from "../worker/analytics/collect";
+import { resetVisitorSaltCacheForTests } from "../worker/analytics/visitor-salt";
 import { createSiteEventsStub } from "../worker/__testutils__/site-events";
 
 const { stub: siteEventsStub, namespace: siteEventsNamespace } = createSiteEventsStub();
@@ -18,14 +19,21 @@ describe("collect endpoint", () => {
     // Set timezone to EST for all tests
     process.env.TZ = "EST";
     vi.clearAllMocks();
+    resetVisitorSaltCacheForTests();
     mockEnv = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
           first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
         })),
+        batch: vi
+          .fn()
+          .mockResolvedValue([
+            { results: [] },
+            { results: [{ salt: "test-salt" }] },
+            { results: [] },
+          ]),
       },
     };
   });
@@ -227,15 +235,24 @@ describe("collect endpoint", () => {
   });
 });
 describe("page hostname normalization", () => {
+  beforeEach(() => {
+    resetVisitorSaltCacheForTests();
+  });
   const collectEnv = (send: ReturnType<typeof vi.fn>) => ({
     SITE_EVENTS: siteEventsNamespace,
-    VISITOR_SALT: "test-salt",
     EVENT_STREAM: { send },
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
         first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
       })),
+      batch: vi
+        .fn()
+        .mockResolvedValue([
+          { results: [] },
+          { results: [{ salt: "test-salt" }] },
+          { results: [] },
+        ]),
     },
   });
   const sentEvent = (send: ReturnType<typeof vi.fn>) => send.mock.calls[0][0][0];
@@ -295,14 +312,23 @@ describe("page hostname normalization", () => {
 });
 
 describe("waitUntil registration at route entry", () => {
+  beforeEach(() => {
+    resetVisitorSaltCacheForTests();
+  });
   const collectEnv = () => ({
     SITE_EVENTS: siteEventsNamespace,
-    VISITOR_SALT: "test-salt",
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
         first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
       })),
+      batch: vi
+        .fn()
+        .mockResolvedValue([
+          { results: [] },
+          { results: [{ salt: "test-salt" }] },
+          { results: [] },
+        ]),
     },
   });
   const fakeContext = (request: Request, env: unknown) => {

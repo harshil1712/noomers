@@ -33,8 +33,6 @@ interface Env {
   OAUTH_PROXY_SECRET?: string;
 
   // --- noomers analytics core ------------------------------------------------
-  /** Daily-rotating salt for visitor identifiers. */
-  VISITOR_SALT: string;
   /** First-party server tracker token (SERVER-EVENTS header auth). */
   SERVER_EVENTS_TOKEN?: string;
   CF_ACCOUNT_ID: string;

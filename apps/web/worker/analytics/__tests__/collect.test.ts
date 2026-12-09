@@ -3,6 +3,7 @@ import { Mock, describe, expect, test, vi, beforeEach } from "vite-plus/test";
 import httpMocks from "node-mocks-http";
 
 import { collectRequestHandler as handleCollectRequest } from "../collect";
+import { resetVisitorSaltCacheForTests } from "../visitor-salt";
 import { createSiteEventsStub } from "../../__testutils__/site-events";
 
 const { stub: siteEventsStub, namespace: siteEventsNamespace } = createSiteEventsStub();
@@ -16,6 +17,9 @@ const activeSitesDatabase = {
     bind: vi.fn().mockReturnThis(),
     first: vi.fn().mockResolvedValue({ status: "active", site_key: ACTIVE_SITE_KEY }),
   })),
+  batch: vi
+    .fn()
+    .mockResolvedValue([{ results: [] }, { results: [{ salt: "test-salt" }] }, { results: [] }]),
 } as unknown as D1Database;
 
 function collectRequestHandler(
@@ -72,6 +76,7 @@ describe("collectRequestHandler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     siteEventsStub.record.mockClear();
+    resetVisitorSaltCacheForTests();
   });
   test("rejects tombstoned sites before recording an event", async () => {
     const statement = {
@@ -80,7 +85,6 @@ describe("collectRequestHandler", () => {
     };
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       DB: { prepare: vi.fn(() => statement) },
     } as unknown as Env;
 
@@ -101,7 +105,6 @@ describe("collectRequestHandler", () => {
         : vi.fn().mockResolvedValue(result);
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
@@ -119,7 +122,6 @@ describe("collectRequestHandler", () => {
   test("returns 503 when the site registry binding is missing", async () => {
     const response = await handleCollectRequest(defaultRequestParams as any, {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     });
 
     expect(response.status).toBe(503);
@@ -129,7 +131,6 @@ describe("collectRequestHandler", () => {
   test("returns 400 when siteId is missing", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const request = generateRequestParams({
@@ -154,7 +155,6 @@ describe("collectRequestHandler", () => {
   test("returns 400 when siteId is empty string", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const request = generateRequestParams({
@@ -180,12 +180,12 @@ describe("collectRequestHandler", () => {
   beforeEach(() => {
     // default time is just middle of the day
     vi.setSystemTime(new Date("2024-01-18T09:33:02").getTime());
+    resetVisitorSaltCacheForTests();
   });
 
   test("invokes siteEventsStub.record with transformed params", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     // @ts-expect-error - we're mocking the request object
@@ -222,7 +222,6 @@ describe("collectRequestHandler", () => {
   test("if-modified-since is absent", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     // @ts-expect-error - we're mocking the request object
@@ -236,7 +235,6 @@ describe("collectRequestHandler", () => {
   test("if-modified-since is within 30 minutes", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const request = httpMocks.createRequest(
@@ -256,7 +254,6 @@ describe("collectRequestHandler", () => {
   test("if-modified since is within 30 minutes but over day boundary", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     // intentionally set system time as 00:15:00
@@ -281,7 +278,6 @@ describe("collectRequestHandler", () => {
   test("if-modified-since is over 30 days ago", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const request = httpMocks.createRequest(
@@ -301,7 +297,6 @@ describe("collectRequestHandler", () => {
   test("if-modified-since was yesterday", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const request = httpMocks.createRequest(
@@ -321,7 +316,6 @@ describe("collectRequestHandler", () => {
   test("if-modified-since is one second after midnight", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const midnight = new Date();
@@ -347,7 +341,6 @@ describe("collectRequestHandler", () => {
   test("if-modified-since is two seconds after midnight", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const midnightPlusOneSecond = new Date();
@@ -373,7 +366,6 @@ describe("collectRequestHandler", () => {
   test("handles UTM parameters correctly", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const request = generateRequestParams({
@@ -398,7 +390,6 @@ describe("collectRequestHandler", () => {
   test("handles missing UTM parameters gracefully", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
 
     const request = generateRequestParams({
@@ -430,7 +421,6 @@ describe("collectRequestHandler", () => {
   test("stores custom events without affecting visit or bounce counts", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
     const request = generateRequestParams({});
     const url = new URL(request.url);
@@ -449,7 +439,6 @@ describe("collectRequestHandler", () => {
   test("stores a stable salted daily visitor id without storing the IP", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       SERVER_EVENTS_TOKEN: "s3cr3t",
     } as unknown as Env;
     const request = new Request(
@@ -477,7 +466,6 @@ describe("collectRequestHandler", () => {
     const send = siteEventsStub.record;
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
@@ -529,7 +517,6 @@ describe("collectRequestHandler", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
       headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
@@ -545,7 +532,6 @@ describe("collectRequestHandler", () => {
   test("accepts a server-supplied IP in a POST body without persisting it", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       SERVER_EVENTS_TOKEN: "s3cr3t",
     } as unknown as Env;
     const request = new Request("https://example.com/collect", {
@@ -576,7 +562,6 @@ describe("collectRequestHandler", () => {
   test("rejects oversized POST bodies before collecting analytics", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
     const request = new Request("https://example.com/collect", {
       method: "POST",
@@ -592,7 +577,6 @@ describe("collectRequestHandler", () => {
   test("accepts valid Unicode event properties after form encoding", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
     const properties = JSON.stringify({ label: "é".repeat(1000) });
     const request = new Request("https://example.com/collect", {
@@ -617,7 +601,6 @@ describe("collectRequestHandler", () => {
   test("accepts POST collector parameters from the query string", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request(
       "https://example.com/collect?sid=example.com&h=example.com&p=/query",
@@ -637,7 +620,6 @@ describe("collectRequestHandler", () => {
   test("rejects invalid custom event properties", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
     const request = generateRequestParams({});
     const url = new URL(request.url);
@@ -657,7 +639,6 @@ describe("collectRequestHandler", () => {
   ])("rejects %s", async (_, eventParams) => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
     const request = generateRequestParams({});
     const url = new URL(request.url);
@@ -673,7 +654,6 @@ describe("collectRequestHandler", () => {
   test("records revenue on a custom event with an uppercase currency", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
     const request = generateRequestParams({});
     const url = new URL(request.url);
@@ -702,7 +682,6 @@ describe("collectRequestHandler", () => {
   ])("rejects %s", async (_, eventParams) => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
     const request = generateRequestParams({});
     const url = new URL(request.url);
@@ -718,7 +697,6 @@ describe("collectRequestHandler", () => {
   test("rejects revenue on an engagement event", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     } as unknown as Env;
     const request = new Request("https://example.com/collect", {
       method: "POST",
@@ -743,9 +721,7 @@ describe("collectRequestHandler", () => {
 
   test("returns 500 without leaking payloads when SITE_EVENTS is unavailable", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    const env = {
-      VISITOR_SALT: "test-secret",
-    } as unknown as Env;
+    const env = {} as unknown as Env;
     const request = new Request("https://example.com/collect", {
       method: "POST",
       headers: {
@@ -784,11 +760,61 @@ describe("collectRequestHandler", () => {
     consoleError.mockRestore();
   });
 
+  test("returns 500 fail-closed when D1 batch rejects during visitor salt resolution", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const env = {
+      SITE_EVENTS: siteEventsNamespace,
+      DB: {
+        prepare: vi.fn(() => ({
+          bind: vi.fn().mockReturnThis(),
+          first: vi.fn().mockResolvedValue({ status: "active" }),
+        })),
+        batch: vi.fn().mockRejectedValue(new Error("D1 offline")),
+      },
+    } as unknown as Env;
+    const request = new Request("https://example.com/collect", {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": "203.0.113.10",
+        "user-agent": "Mozilla/5.0 Chrome/120.0.0.0",
+        "sec-ch-ua": '"Chromium";v="120"',
+      },
+      body: new URLSearchParams({
+        sid: "example.com",
+        h: "example.com",
+        p: "/private/page",
+        r: "https://referrer.example/",
+        en: "Signup",
+        ep: JSON.stringify({ plan: "pro", email: "user@example.com" }),
+        us: "newsletter",
+      }),
+    });
+
+    const response = await collectRequestHandler(request, env as Env, {
+      country: "US",
+    });
+
+    expect(response.status).toBe(500);
+    expect(siteEventsStub.record).not.toHaveBeenCalled();
+    const logged = consoleError.mock.calls.map((call) => String(call[0])).join("\n");
+    for (const sensitive of [
+      "/private/page",
+      "https://referrer.example/",
+      "Signup",
+      "pro",
+      "user@example.com",
+      "newsletter",
+      "203.0.113.10",
+    ]) {
+      expect(logged).not.toContain(sensitive);
+    }
+    consoleError.mockRestore();
+  });
+
   test("drops bot traffic without recording it", async () => {
     const send = siteEventsStub.record;
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
       headers: {
@@ -810,7 +836,6 @@ describe("collectRequestHandler", () => {
   test("drops browser traffic from a datacenter ASN without recording it", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
       headers: {
@@ -830,7 +855,6 @@ describe("collectRequestHandler", () => {
   test("records trusted server-tracker traffic from a datacenter ASN", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       SERVER_EVENTS_TOKEN: "s3cr3t",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
@@ -850,7 +874,6 @@ describe("collectRequestHandler", () => {
   test("drops desktop Chrome without a sec-ch-ua client hint", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
       headers: {
@@ -869,7 +892,6 @@ describe("collectRequestHandler", () => {
   test("records trusted server-tracker traffic forwarding a Chrome UA without hints", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       SERVER_EVENTS_TOKEN: "s3cr3t",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
@@ -889,7 +911,6 @@ describe("collectRequestHandler", () => {
   test("records first-party server tracker traffic even though isbot flags its UA", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
       headers: {
@@ -908,7 +929,6 @@ describe("collectRequestHandler", () => {
   test("drops a custom server user agent that isbot flags as a bot", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect?sid=example.com&h=example.com&p=/", {
       headers: {
@@ -927,7 +947,6 @@ describe("collectRequestHandler", () => {
     const send = siteEventsStub.record;
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
@@ -966,7 +985,6 @@ describe("collectRequestHandler", () => {
   test("engagement events record as engagement only", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
@@ -993,7 +1011,6 @@ describe("collectRequestHandler", () => {
   test("keeps a custom event named engagement as a custom event", async () => {
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
@@ -1018,7 +1035,6 @@ describe("collectRequestHandler", () => {
     const send = siteEventsStub.record;
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
@@ -1051,7 +1067,6 @@ describe("collectRequestHandler", () => {
     const send = siteEventsStub.record;
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const request = new Request("https://example.com/collect", {
       method: "POST",
@@ -1087,7 +1102,6 @@ describe("collectRequestHandler", () => {
     const send = siteEventsStub.record;
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
     const params: Record<string, string> = {
       sid: "example.com",
@@ -1149,7 +1163,6 @@ describe("collectRequestHandler", () => {
     const send = siteEventsStub.record;
     const env = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
     };
 
     let request: Request;
@@ -1181,15 +1194,24 @@ describe("collectRequestHandler", () => {
 });
 
 describe("hostname allowlist", () => {
+  beforeEach(() => {
+    resetVisitorSaltCacheForTests();
+  });
   const localEnv = () =>
     ({
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
           first: vi.fn(async () => ({ status: "active", site_key: ACTIVE_SITE_KEY })),
         })),
+        batch: vi
+          .fn()
+          .mockResolvedValue([
+            { results: [] },
+            { results: [{ salt: "test-salt" }] },
+            { results: [] },
+          ]),
       },
     }) as unknown as Env;
 
@@ -1266,11 +1288,13 @@ describe("hostname allowlist", () => {
 });
 
 describe("ordered ingest", () => {
+  beforeEach(() => {
+    resetVisitorSaltCacheForTests();
+  });
   const ingestEnv = (send: ReturnType<typeof vi.fn>) =>
     ({
       DB: activeSitesDatabase,
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       EVENT_STREAM: { send },
     }) as never as Env;
 

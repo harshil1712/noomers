@@ -116,7 +116,6 @@ const R2SqlToken = isDev
 
 // Generated secrets — minted once, persisted in alchemy state.
 const AuthSecret = Alchemy.Random(`${PROJECT.name}-auth-secret`);
-const VisitorSalt = Alchemy.Random(`${PROJECT.name}-visitor-salt`);
 
 // Durable events pipeline: SiteEvents DO → EVENT_STREAM → Iceberg table
 // `events` in namespace `noomers` (i.e. `noomers.events`, the default of
@@ -205,7 +204,6 @@ export const Web = Cloudflare.Website.Vite(
       ? {}
       : { EVENT_STREAM: eventsStream! };
     const authSecret = yield* AuthSecret;
-    const visitorSalt = yield* VisitorSalt;
     return {
       // a Preview inherits script-level settings (name, domain) from its parent
       name: PREVIEW_NAME ? undefined : `${PROJECT.name}-web`,
@@ -276,9 +274,6 @@ export const Web = Cloudflare.Website.Vite(
         OAUTH_PROXY_SECRET: Config.Redacted("OAUTH_PROXY_SECRET").pipe(Config.withDefault("")),
 
         // --- noomers analytics core --------------------------------------
-        // Daily-rotating visitor-id salt; required for /collect — the
-        // collector refuses traffic without it.
-        VISITOR_SALT: visitorSalt.text,
         // First-party server tracker token (optional).
         SERVER_EVENTS_TOKEN: Config.Redacted("SERVER_EVENTS_TOKEN").pipe(Config.withDefault("")),
         CF_ACCOUNT_ID: accountId,
