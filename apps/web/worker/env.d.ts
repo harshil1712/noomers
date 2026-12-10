@@ -8,7 +8,7 @@ interface Env {
   COLLECT_RATE_LIMIT?: RateLimit;
   /** Per-site realtime/durable event buffer. */
   SITE_EVENTS?: DurableObjectNamespace<import("./site-events").SiteEvents>;
-  /** Basin Pipeline stream the SiteEvents DO ships durable events to. */
+  /** Basin Pipeline stream the collect worker ships durable events to. */
   EVENT_STREAM?: import("cloudflare:pipelines").Pipeline;
   /** Static assets (SPA + tracker.js). */
   ASSETS: Fetcher;

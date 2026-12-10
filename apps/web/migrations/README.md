@@ -12,11 +12,16 @@ Hand-maintained SQL, applied by Alchemy on deploy (see `alchemy.run.ts`).
   erasure is now a manual command, not a worker-tracked job.
 - `0005_drop_plausible_script_id.sql` — drops the Plausible-compat script id
   column and its index; noomers serves only `tracker.js`.
+- `0006_api_keys.sql` — dashboard-managed API keys (`api_keys`) for
+  `/api/v1/*` and `/api/v1/query`.
+- `0007_site_key.sql` — opaque `site_key` storage identity on `sites` and
+  `site_tombstones` (backfilled from `domain`, with rollback-safe
+  `AFTER INSERT` triggers).
+- `0008_visitor_salts.sql` — daily rotating visitor salts
+  (`visitor_salts`).
 
 Migrations are append-only: add the next numbered file and never edit or
-rename one that any deployment has applied. Nothing has been deployed yet,
-so 0001/0002 are still the unapplied baseline — once a deployment exists,
-treat them as frozen like every later migration.
+rename one that any deployment has applied.
 
 `drizzle-kit generate` is broken under the pinned drizzle-orm 0.45.4, so
 auth schema changes are hand-kept in sync.
