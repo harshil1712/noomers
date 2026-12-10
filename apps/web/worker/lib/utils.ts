@@ -1,3 +1,5 @@
+import type { SearchFilters } from "./types";
+
 export function paramsFromUrl(url: string) {
   const searchParams = new URL(url).searchParams;
   const params: Record<string, string> = {};
@@ -5,21 +7,6 @@ export function paramsFromUrl(url: string) {
     params[key] = value;
   });
   return params;
-}
-
-interface SearchFilters {
-  name?: string;
-  path?: string;
-  referrer?: string;
-  deviceType?: string;
-  country?: string;
-  browserName?: string;
-  browserVersion?: string;
-  utmSource?: string;
-  utmMedium?: string;
-  utmCampaign?: string;
-  utmTerm?: string;
-  utmContent?: string;
 }
 
 export function getFiltersFromSearchParams(searchParams: URLSearchParams) {

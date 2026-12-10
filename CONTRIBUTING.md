@@ -39,7 +39,7 @@ To achieve that:
 
 - Application state lives in three places, all provisioned by `alchemy.run.ts`:
   - **D1** — the authoritative site registry, goals, custom properties, tombstones, and Better Auth tables (users, sessions). Collection fails closed against the D1 registry.
-  - **The SiteEvents Durable Object** — per-site realtime buffer that ships canonical events to the Basin Pipeline and serves the live dashboard.
+  - **The SiteEvents Durable Object** — per-site realtime buffer that serves the live dashboard; the collect worker ships canonical events to the Basin Pipeline.
   - **Basin/Iceberg** — the durable event archive (`noomers.events`) that Basin SQL queries for all historical analytics; there is no fixed retention cap.
 - We prioritize backwards compatibility
   - D1 migrations are append-only; never edit an applied migration.

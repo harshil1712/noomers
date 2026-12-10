@@ -14,7 +14,3 @@ export interface SearchFilters {
   utmTerm?: string;
   utmContent?: string;
 }
-
-export interface User {
-  authenticated: boolean;
-}
