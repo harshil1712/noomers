@@ -68,7 +68,7 @@ On top of the table above the token also needs, because
 
 ### Additional secrets (noomers analytics)
 
-`alchemy.run.ts` mints `BETTER_AUTH_SECRET`, `VISITOR_SALT`, the Basin SQL
+`alchemy.run.ts` mints `BETTER_AUTH_SECRET`, the Basin SQL
 token (`R2_SQL_TOKEN`) and the Data Catalog sink token, and derives
 `CF_ACCOUNT_ID` and `R2_SQL_BUCKET` from the provisioned account and bucket —
 none of these are secrets you set.
@@ -85,8 +85,15 @@ Basin SQL is read-only, so deleting a site's history is a manual command
 run by the owner after deleting the site in the dashboard:
 
 ```sh
-CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... R2_SQL_BUCKET=...   uv run scripts/iceberg-erasure/erase.py <domain>
+CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... R2_SQL_BUCKET=...   uv run scripts/iceberg-erasure/erase.py <site_key>
 ```
+
+Pass the site's storage identity (`site_key`), not its domain — event rows
+are stored under `site_key`. The dashboard delete response returns it as
+`site_key`, and the site's tombstone row records it too.
+If imported Plausible history is enabled (`R2_SQL_IMPORT_TABLE`), pass
+`ICEBERG_TABLES=noomers.events,noomers.events_import` so imported rows are
+erased alongside `noomers.events`.
 
 The API token needs Basin Catalog Write + R2 Storage Write.
 `R2_SQL_BUCKET` is the stage's warehouse bucket — find it in the R2
@@ -95,6 +102,18 @@ The command counts the site's rows, asks for confirmation (`--yes` skips),
 row-deletes them through Basin Catalog, and verifies nothing is left.
 Managed snapshot expiration on the Data Catalog (enabled in
 `alchemy.run.ts`) then removes the data files.
+
+### Migrations of note
+
+- `0007_site_key.sql` adds `sites.site_key` / `site_tombstones.site_key` and
+  backfills them from `domain`. Its `AFTER INSERT` triggers default
+  `site_key` to `domain` on new rows, so a rollback to the pre-site_key
+  worker keeps writing valid rows — a rolled-back deploy never produces
+  `NULL` site keys that the new code would fail closed on.
+- `0008_visitor_salts.sql` introduces the `visitor_salts` table. On deploy
+  day the salt is minted fresh, so visitor counts for the first UTC day
+  step once at cutover (continuing visitors count as new until the next
+  daily rotation).
 
 ## Before going live
 

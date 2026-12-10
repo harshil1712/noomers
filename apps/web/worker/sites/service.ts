@@ -8,15 +8,18 @@ import { normalizeDomain, SitesRepository } from "./repository";
 export async function deleteSite(
   env: Env,
   domain: string,
-): Promise<{ deleted: false } | { deleted: true; purgeFailed: boolean }> {
+): Promise<{ deleted: false } | { deleted: true; siteKey: string; purgeFailed: boolean }> {
   const normalized = normalizeDomain(domain);
-  const deleted = await new SitesRepository(env.DB).delete(normalized);
+  const repository = new SitesRepository(env.DB);
+  const site = await repository.get(normalized);
+  if (!site) return { deleted: false };
+  const deleted = await repository.delete(normalized);
   if (!deleted) return { deleted: false };
 
   const namespace = env.SITE_EVENTS;
   if (namespace) {
     try {
-      await namespace.get(namespace.idFromName(normalized)).purge();
+      await namespace.get(namespace.idFromName(site.siteKey)).purge();
     } catch (error) {
       console.error(
         JSON.stringify({
@@ -24,8 +27,8 @@ export async function deleteSite(
           error: String(error),
         }),
       );
-      return { deleted: true, purgeFailed: true };
+      return { deleted: true, siteKey: site.siteKey, purgeFailed: true };
     }
   }
-  return { deleted: true, purgeFailed: false };
+  return { deleted: true, siteKey: site.siteKey, purgeFailed: false };
 }

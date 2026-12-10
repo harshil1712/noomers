@@ -9,6 +9,7 @@ import { isDatacenterAsn, lacksChromeClientHints, shouldDropBot } from "./bot";
 import { shouldDropForeignHost } from "./hostname";
 import { hasServerEventsToken } from "./server-token";
 import { maskBrowserVersion } from "../lib/utils";
+import { getDailyVisitorSalt } from "./visitor-salt";
 import { SitesRepository, type SiteCollectionStatus } from "../sites/repository";
 
 export interface SiteEventsStub {
@@ -22,22 +23,14 @@ export interface SiteEventsNamespace {
 }
 
 export type CollectEnv = Partial<
-  Pick<
-    Env,
-    | "VISITOR_SALT"
-    | "DB"
-    | "SITE_EVENTS"
-    | "EVENT_STREAM"
-    | "SERVER_EVENTS_TOKEN"
-    | "COLLECT_RATE_LIMIT"
-  >
+  Pick<Env, "DB" | "SITE_EVENTS" | "EVENT_STREAM" | "SERVER_EVENTS_TOKEN" | "COLLECT_RATE_LIMIT">
 >;
 
 export async function getSiteCollectionStatus(
   env: CollectEnv,
   siteId: string,
-): Promise<SiteCollectionStatus | "error"> {
-  if (!env.DB) return "error";
+): Promise<SiteCollectionStatus | { status: "error" }> {
+  if (!env.DB) return { status: "error" };
   try {
     return await new SitesRepository(env.DB).collectionStatus(siteId);
   } catch (error) {
@@ -48,22 +41,24 @@ export async function getSiteCollectionStatus(
         error: error instanceof Error ? error.message : String(error),
       }),
     );
-    return "error";
+    return { status: "error" };
   }
 }
 
 export function collectionStatusResponse(
-  status: SiteCollectionStatus | "error",
+  status: SiteCollectionStatus | { status: "error" },
   headers?: HeadersInit,
 ): Response | null {
-  if (status === "active") return null;
-  if (status === "deleted") {
-    return new Response("Site deleted", { status: 410, headers });
+  switch (status.status) {
+    case "active":
+      return null;
+    case "deleted":
+      return new Response("Site deleted", { status: 410, headers });
+    case "unknown":
+      return new Response("Site not found", { status: 404, headers });
+    default:
+      return new Response("Site registry unavailable", { status: 503, headers });
   }
-  if (status === "unknown") {
-    return new Response("Site not found", { status: 404, headers });
-  }
-  return new Response("Site registry unavailable", { status: 503, headers });
 }
 
 // Cookieless visitor/session tracking
@@ -307,20 +302,17 @@ export async function readCollectBody(
 
 async function getDailyVisitorId(
   request: Request,
-  env: CollectEnv,
+  salt: string,
+  day: string,
   siteId: string,
   hostname: string,
   userAgent: string,
   suppliedIp?: string,
 ): Promise<string> {
   const ip = suppliedIp || request.headers.get("cf-connecting-ip");
-  const salt = env.VISITOR_SALT || "";
   if (!ip || !salt) return "";
 
-  const date = new Date().toISOString().slice(0, 10);
-  const input = new TextEncoder().encode(
-    `${salt}:${date}:${siteId}:${hostname}:${ip}:${userAgent}`,
-  );
+  const input = new TextEncoder().encode(`${salt}:${day}:${siteId}:${hostname}:${ip}:${userAgent}`);
   const digest = await crypto.subtle.digest("SHA-256", input);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -340,8 +332,9 @@ export function stripSelfReferrer(referrer: string, host: string): string {
 
 export async function normalizeEvent(
   request: Request,
-  env: CollectEnv,
   input: EventInput,
+  visitorSalt: string,
+  utcDay: string,
   extra: Record<string, string> = {},
 ): Promise<NormalizedEvent> {
   const userAgent = request.headers.get("user-agent") || "";
@@ -351,7 +344,8 @@ export async function normalizeEvent(
   const device = parsedUserAgent.getDevice();
   const visitorId = await getDailyVisitorId(
     request,
-    env,
+    visitorSalt,
+    utcDay,
     input.siteId,
     input.host || "",
     userAgent,
@@ -670,10 +664,6 @@ export async function collectRequestHandler(
   env: CollectEnv,
   extra: Record<string, string> = {}, // extra request properties (i.e. Cloudflare properties)
 ) {
-  if (!env.VISITOR_SALT) {
-    console.error("VISITOR_SALT is not configured; refusing collection");
-    return new Response("Service misconfigured", { status: 503 });
-  }
   const body = request.method === "POST" ? await readCollectBody(request) : "";
   if (body === null) {
     return new Response("Request body is too large", { status: 413 });
@@ -697,8 +687,15 @@ export async function collectRequestHandler(
   if (limited && !limited.success) {
     return new Response("Rate limit exceeded", { status: 429 });
   }
-  const statusResponse = collectionStatusResponse(await getSiteCollectionStatus(env, siteId));
-  if (statusResponse) return statusResponse;
+  const collectionStatus = await getSiteCollectionStatus(env, siteId);
+  const statusResponse = collectionStatusResponse(collectionStatus);
+  if (statusResponse) {
+    return statusResponse;
+  }
+  if (collectionStatus.status !== "active") {
+    return new Response("Site registry unavailable", { status: 503 });
+  }
+  const storageSiteId = collectionStatus.siteKey;
 
   if (shouldDropBot(request)) {
     return trackingPixelResponse({ dropped: true });
@@ -736,12 +733,28 @@ export async function collectRequestHandler(
       : undefined
     : undefined;
 
+  const utcDay = new Date().toISOString().slice(0, 10);
+  let visitorSalt: string;
+  try {
+    if (!env.DB) {
+      throw new Error("DB binding is not configured");
+    }
+    visitorSalt = await getDailyVisitorSalt(env.DB, utcDay);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        message: "visitor salt resolution failed",
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return new Response("Visitor salt unavailable", { status: 500 });
+  }
+
   if (engagement.engagementTime !== undefined) {
     const normalizedEvent = await normalizeEvent(
       request,
-      env,
       {
-        siteId,
+        siteId: storageSiteId,
         eventType: "engagement",
         eventName: "engagement",
         eventProperties: "",
@@ -759,6 +772,8 @@ export async function collectRequestHandler(
         utmTerm: params.ut,
         utmContent: params.uco,
       },
+      visitorSalt,
+      utcDay,
       extra,
     );
 
@@ -780,9 +795,8 @@ export async function collectRequestHandler(
 
   const normalizedEvent = await normalizeEvent(
     request,
-    env,
     {
-      siteId,
+      siteId: storageSiteId,
       eventType: event.eventName ? "custom" : "pageview",
       eventName: event.eventName || "pageview",
       eventProperties: event.eventProperties,
@@ -799,6 +813,8 @@ export async function collectRequestHandler(
       utmTerm: params.ut,
       utmContent: params.uco,
     },
+    visitorSalt,
+    utcDay,
     extra,
   );
 

@@ -57,7 +57,7 @@ site visitor ──GET/POST /collect──▶ apps/web worker (Hono)
 | `CF_TRACKER_SCRIPT_NAME`                         | Optional custom tracker script path                               |
 | `SERVER_EVENTS_TOKEN`                            | Optional first-party server tracker token                         |
 
-`BETTER_AUTH_SECRET`, `VISITOR_SALT`, the Basin SQL/Catalog tokens, `CF_ACCOUNT_ID`, and `R2_SQL_BUCKET` are minted or derived by `alchemy.run.ts` — they are not hand-managed secrets.
+`BETTER_AUTH_SECRET`, the Basin SQL/Catalog tokens, `CF_ACCOUNT_ID`, and `R2_SQL_BUCKET` are minted or derived by `alchemy.run.ts` — they are not hand-managed secrets.
 
 The Plausible APIs authenticate with `Authorization: Bearer <key>`. Manage keys in the dashboard at **Settings → API keys**: a Read-only key authorizes `POST /api/v1/query`, a Full-access key authorizes the whole `/api/v1` surface.
 

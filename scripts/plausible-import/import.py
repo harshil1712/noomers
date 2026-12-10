@@ -124,7 +124,7 @@ def fixed3(v: str) -> str:
     return "" if v in ("", "\x00\x00\x00") else v
 
 
-def transform(rows, domain: str):
+def transform(rows, site_key: str):
     """Yield dicts matching the noomers.events schema."""
     seen: dict[str, int] = {}
     for raw in rows:
@@ -133,7 +133,7 @@ def transform(rows, domain: str):
             for k, v in raw.items()
         }
         base = (
-            f"{domain}|{r['timestamp']}|{r['user_id']}|{r['session_id']}|"
+            f"{site_key}|{r['timestamp']}|{r['user_id']}|{r['session_id']}|"
             f"{r['name']}|{r['pathname']}|{r['engagement_time']}|"
             f"{r['scroll_depth']}"
         )
@@ -162,7 +162,7 @@ def transform(rows, domain: str):
             "schema_version": 2,
             "event_id": event_id,
             "received_at": ts,
-            "site_id": domain,
+            "site_id": site_key,
             "event_type": etype,
             "event_name": ename,
             "event_properties": json.dumps(props) if props else "",
@@ -260,6 +260,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--env", choices=["dev", "prod"], required=True)
     ap.add_argument("--sites", help="comma-separated domains")
+    ap.add_argument(
+        "--site-keys",
+        help="comma-separated domain=site_key pairs; rows for a domain "
+        "are written under its noomers site_key instead of the domain",
+    )
+    ap.add_argument(
+        "--allow-domain-as-site-key",
+        action="store_true",
+        help="allow falling back to the domain as site_id for legacy "
+        "backfilled sites when a domain is omitted from --site-keys",
+    )
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--replace", action="store_true")
     a = ap.parse_args()
@@ -270,6 +281,22 @@ def main():
     missing = [d for d in wanted if d not in domain2id]
     if missing:
         raise SystemExit(f"unknown plausible domains: {missing}")
+
+    site_keys = {}
+    if a.site_keys:
+        for pair in a.site_keys.split(","):
+            domain, sep, site_key = pair.partition("=")
+            if not sep or not domain or not site_key:
+                raise SystemExit(f"invalid --site-keys entry: {pair!r}")
+            site_keys[domain] = site_key
+
+    unmapped = [d for d in wanted if d not in site_keys]
+    if unmapped and not a.allow_domain_as_site_key:
+        raise SystemExit(
+            f"missing site_key for: {', '.join(unmapped)} — pass "
+            f"--site-keys domain=site_key,... (or "
+            f"--allow-domain-as-site-key for legacy backfilled sites)"
+        )
 
     cat = catalog(a.env)
     source = f"noomers.events_import"
@@ -282,7 +309,7 @@ def main():
         dest = export_events(domain, ch_id, EXPORT_DIR / f"{domain}.parquet")
         table = pq.read_table(dest)
         rows = table.to_pylist()
-        out = list(transform(rows, domain))
+        out = list(transform(rows, site_keys.get(domain, domain)))
         counts = {}
         for r in out:
             counts[r["event_type"]] = counts.get(r["event_type"], 0) + 1

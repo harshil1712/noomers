@@ -19,6 +19,9 @@ function loader() {
 }
 
 const VALID_KEY = `nmr_${"a".repeat(43)}`;
+// Storage identity returned by the site registry — Basin queries must use it
+// while the API echoes the public domain.
+const SITE_KEY = "site-key-0000-0000-0000-0000000000a1";
 let validKeyHash = "";
 
 beforeAll(async () => {
@@ -61,6 +64,7 @@ function context(
     first: vi.fn().mockResolvedValue(
       site && {
         ...site,
+        site_key: SITE_KEY,
         tracker_id: "tracker-1",
         tracker_script_configuration: "{}",
       },
@@ -147,6 +151,35 @@ describe("Plausible-compatible Stats API", () => {
       },
     });
     expect(getBasicMetrics).toHaveBeenCalledOnce();
+  });
+
+  test("queries Basin SQL by site_key while echoing the domain site_id", async () => {
+    const getSessionMetrics = vi.fn().mockResolvedValue({
+      views: 1,
+      visitors: 1,
+      visits: 1,
+      bounces: 0,
+      events: 1,
+      averageVisitDuration: null,
+    });
+    const response = await action({
+      request: request({
+        site_id: "example.com",
+        metrics: ["visitors", "visits"],
+        date_range: ["2026-08-01", "2026-08-02"],
+      }),
+      context: context({ sessionAnalytics: { getSessionMetrics } }),
+    } as never);
+
+    expect(response.status).toBe(200);
+    expect(getSessionMetrics).toHaveBeenCalledWith(
+      SITE_KEY,
+      expect.any(Date),
+      expect.any(Date),
+      [],
+    );
+    const body = (await response.json()) as { query: { site_id: string } };
+    expect(body.query.site_id).toBe("example.com");
   });
 
   test("targets the configured Basin table via R2SQLAPI", async () => {
@@ -279,7 +312,7 @@ describe("Plausible-compatible Stats API", () => {
       results: [{ dimensions: ["/pricing"], metrics: [4, 5, 8, 40] }],
     });
     expect(getSessionBreakdown).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       new Date("2026-08-01T00:00:00.000Z"),
       new Date("2026-08-03T00:00:00.000Z"),
       [],
@@ -329,7 +362,7 @@ describe("Plausible-compatible Stats API", () => {
     expect(body.results).toEqual([{ dimensions: ["/two"], metrics: [5, 8] }]);
     expect(body.meta).toEqual({ total_rows: 3 });
     expect(getSessionBreakdown).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [],
@@ -367,7 +400,7 @@ describe("Plausible-compatible Stats API", () => {
       results: [{ dimensions: ["/pricing"], metrics: [5] }],
     });
     expect(getBasicMetrics).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [
@@ -432,7 +465,7 @@ describe("Plausible-compatible Stats API", () => {
     expect(body.results).toEqual([{ dimensions: ["/two"], metrics: [5, 8] }]);
     expect(body.meta).toEqual({ total_rows: 2 });
     expect(getBasicMetrics).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [{ operator: "is", field: "host", values: ["example.com"] }],
@@ -481,7 +514,7 @@ describe("Plausible-compatible Stats API", () => {
     ]);
     expect(body.query.order_by).toEqual([["time:hour", "asc"]]);
     expect(getBasicMetrics).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [],
@@ -599,7 +632,7 @@ describe("Plausible-compatible Stats API", () => {
     const body = (await response.json()) as { results: unknown[] };
     expect(body.results).toEqual([]);
     expect(getBasicMetrics).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [],
@@ -760,7 +793,7 @@ describe("visit:entry_page / visit:exit_page", () => {
     } as never);
     expect(res.status).toBe(200);
     expect(sessions.getSessionBreakdown).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [],
@@ -840,7 +873,7 @@ describe("visit:entry_page / visit:exit_page", () => {
     } as never);
     expect(res.status).toBe(200);
     expect(sessions.getSessionBreakdown).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [],
@@ -894,7 +927,7 @@ describe("visit dimensions", () => {
     } as never);
     expect(res.status).toBe(200);
     expect(api.getSessionBreakdown).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [],
@@ -973,7 +1006,7 @@ describe("visit dimensions", () => {
     } as never);
     expect(res.status).toBe(200);
     expect(api.getSessionBreakdown).toHaveBeenCalledWith(
-      "example.com",
+      SITE_KEY,
       expect.any(Date),
       expect.any(Date),
       [],

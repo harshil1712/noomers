@@ -12,6 +12,7 @@ export interface TrackerScriptConfiguration {
 
 export interface Site {
   domain: string;
+  siteKey: string;
   trackerId: string;
   timezone: string;
   customProperties: string[];
@@ -20,16 +21,21 @@ export interface Site {
 
 interface SiteRow {
   domain: string;
+  site_key: string | null;
   tracker_id: string;
   timezone: string;
   custom_properties?: string;
   tracker_script_configuration: string;
 }
 
-export type SiteCollectionStatus = "active" | "deleted" | "unknown";
+export type SiteCollectionStatus =
+  | { status: "active"; siteKey: string }
+  | { status: "deleted" }
+  | { status: "unknown" };
 
 interface SiteCollectionStatusRow {
-  status: SiteCollectionStatus;
+  status: "active" | "deleted" | "unknown";
+  site_key: string | null;
 }
 
 const DEFAULT_TRACKER_CONFIGURATION: TrackerScriptConfiguration = {
@@ -97,8 +103,12 @@ function toSite(row: SiteRow): Site {
   } catch {
     customProperties = [];
   }
+  if (!row.site_key) {
+    throw new Error(`Site ${row.domain} is missing site_key.`);
+  }
   return {
     domain: row.domain,
+    siteKey: row.site_key,
     trackerId: row.tracker_id,
     timezone: row.timezone,
     customProperties,
@@ -112,7 +122,7 @@ export class SitesRepository {
   async get(domain: string): Promise<Site | null> {
     const row = await this.database
       .prepare(
-        `SELECT domain, tracker_id, timezone, tracker_script_configuration,
+        `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration,
                     COALESCE((
                         SELECT json_group_array(property) FROM (
                             SELECT property FROM custom_properties
@@ -131,19 +141,31 @@ export class SitesRepository {
     try {
       normalized = normalizeDomain(domain);
     } catch {
-      return "unknown";
+      return { status: "unknown" };
     }
     const row = await this.database
       .prepare(
-        `SELECT CASE
-                    WHEN EXISTS (SELECT 1 FROM site_tombstones WHERE domain = ?1) THEN 'deleted'
-                    WHEN EXISTS (SELECT 1 FROM sites WHERE domain = ?1) THEN 'active'
-                    ELSE 'unknown'
-                 END AS status`,
+        `SELECT
+                    CASE
+                        WHEN EXISTS (SELECT 1 FROM site_tombstones WHERE domain = ?1) THEN 'deleted'
+                        WHEN site_key IS NOT NULL THEN 'active'
+                        ELSE 'unknown'
+                    END AS status,
+                    site_key
+                 FROM (SELECT (SELECT site_key FROM sites WHERE domain = ?1) AS site_key)`,
       )
       .bind(normalized)
       .first<SiteCollectionStatusRow>();
-    return row?.status ?? "unknown";
+    if (!row || row.status === "unknown") {
+      return { status: "unknown" };
+    }
+    if (row.status === "deleted") {
+      return { status: "deleted" };
+    }
+    if (row.status !== "active" || !row.site_key) {
+      return { status: "unknown" };
+    }
+    return { status: "active", siteKey: row.site_key };
   }
 
   async list(input: { after?: string; before?: string; limit?: number } = {}) {
@@ -158,7 +180,7 @@ export class SitesRepository {
     const operator = input.before ? "<" : ">";
     const direction = input.before ? "DESC" : "ASC";
     const statement = this.database.prepare(
-      `SELECT domain, tracker_id, timezone, tracker_script_configuration,
+      `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration,
                 COALESCE((
                     SELECT json_group_array(property) FROM (
                         SELECT property FROM custom_properties
@@ -200,6 +222,7 @@ export class SitesRepository {
   }): Promise<Site> {
     const site: Site = {
       domain: normalizeDomain(input.domain),
+      siteKey: crypto.randomUUID(),
       trackerId: crypto.randomUUID(),
       timezone: normalizeTimezone(input.timezone),
       customProperties: [],
@@ -217,11 +240,12 @@ export class SitesRepository {
     }
     await this.database
       .prepare(
-        `INSERT INTO sites (domain, tracker_id, timezone, tracker_script_configuration)
-                 VALUES (?, ?, ?, ?)`,
+        `INSERT INTO sites (domain, site_key, tracker_id, timezone, tracker_script_configuration)
+                 VALUES (?, ?, ?, ?, ?)`,
       )
       .bind(
         site.domain,
+        site.siteKey,
         site.trackerId,
         site.timezone,
         JSON.stringify(site.trackerScriptConfiguration),
@@ -245,6 +269,7 @@ export class SitesRepository {
     }
     const next: Site = {
       domain: current.domain,
+      siteKey: current.siteKey,
       trackerId: current.trackerId,
       timezone: input.timezone ? normalizeTimezone(input.timezone) : current.timezone,
       customProperties: current.customProperties,
@@ -280,8 +305,8 @@ export class SitesRepository {
     const results = await this.database.batch([
       this.database
         .prepare(
-          `INSERT OR IGNORE INTO site_tombstones (domain, deleted_at)
-                     SELECT domain, ? FROM sites WHERE domain = ?`,
+          `INSERT OR IGNORE INTO site_tombstones (domain, site_key, deleted_at)
+                     SELECT domain, site_key, ? FROM sites WHERE domain = ?`,
         )
         .bind(requestedAt, normalized),
       this.database.prepare("DELETE FROM goals WHERE site_id = ?").bind(normalized),

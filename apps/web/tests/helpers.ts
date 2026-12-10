@@ -72,19 +72,22 @@ export async function verifiedSessionCookie(email: string) {
  * than going through the API under test. */
 export async function seedSite(
   domain: string,
-  opts: { timezone?: string; trackerConfig?: object } = {},
+  opts: { timezone?: string; trackerConfig?: object; siteKey?: string } = {},
 ) {
+  const siteKey = opts.siteKey ?? crypto.randomUUID();
   await env.DB.prepare(
-    `INSERT INTO sites (domain, tracker_id, timezone, tracker_script_configuration)
-     VALUES (?, ?, ?, ?)`,
+    `INSERT INTO sites (domain, site_key, tracker_id, timezone, tracker_script_configuration)
+     VALUES (?, ?, ?, ?, ?)`,
   )
     .bind(
       domain,
+      siteKey,
       crypto.randomUUID(),
       opts.timezone ?? "Etc/UTC",
       JSON.stringify(opts.trackerConfig ?? {}),
     )
     .run();
+  return siteKey;
 }
 
 export async function seedGoal(

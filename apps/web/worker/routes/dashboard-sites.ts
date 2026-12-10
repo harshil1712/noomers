@@ -60,9 +60,13 @@ export async function deleteDashboardSite(c: Ctx, domain: string) {
   }
   if (result.purgeFailed) {
     return Response.json(
-      { deleted: true, warning: "Site deleted, but its realtime buffer could not be purged." },
+      {
+        deleted: true,
+        site_key: result.siteKey,
+        warning: "Site deleted, but its realtime buffer could not be purged.",
+      },
       { status: 502 },
     );
   }
-  return Response.json({ deleted: true });
+  return Response.json({ deleted: true, site_key: result.siteKey });
 }

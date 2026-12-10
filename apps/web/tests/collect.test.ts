@@ -1,9 +1,11 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { collectRequestHandler } from "../worker/analytics/collect";
+import { resetVisitorSaltCacheForTests } from "../worker/analytics/visitor-salt";
 import { createSiteEventsStub } from "../worker/__testutils__/site-events";
 
 const { stub: siteEventsStub, namespace: siteEventsNamespace } = createSiteEventsStub();
 const siteEventsRecord = siteEventsStub.record;
+const SITE_KEY = "storage-key-0000-0000-0000-000000000002";
 const browserUserAgent =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -17,14 +19,21 @@ describe("collect endpoint", () => {
     // Set timezone to EST for all tests
     process.env.TZ = "EST";
     vi.clearAllMocks();
+    resetVisitorSaltCacheForTests();
     mockEnv = {
       SITE_EVENTS: siteEventsNamespace,
-      VISITOR_SALT: "test-salt",
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
-          first: vi.fn().mockResolvedValue({ status: "active" }),
+          first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
         })),
+        batch: vi
+          .fn()
+          .mockResolvedValue([
+            { results: [] },
+            { results: [{ salt: "test-salt" }] },
+            { results: [] },
+          ]),
       },
     };
   });
@@ -171,7 +180,7 @@ describe("collect endpoint", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toEqual(
       expect.objectContaining({
-        site_id: "example.com",
+        site_id: SITE_KEY,
         event_type: "pageview",
         pathname: "/test",
         hostname: "example.com",
@@ -226,15 +235,24 @@ describe("collect endpoint", () => {
   });
 });
 describe("page hostname normalization", () => {
+  beforeEach(() => {
+    resetVisitorSaltCacheForTests();
+  });
   const collectEnv = (send: ReturnType<typeof vi.fn>) => ({
     SITE_EVENTS: siteEventsNamespace,
-    VISITOR_SALT: "test-salt",
     EVENT_STREAM: { send },
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
-        first: vi.fn().mockResolvedValue({ status: "active" }),
+        first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
       })),
+      batch: vi
+        .fn()
+        .mockResolvedValue([
+          { results: [] },
+          { results: [{ salt: "test-salt" }] },
+          { results: [] },
+        ]),
     },
   });
   const sentEvent = (send: ReturnType<typeof vi.fn>) => send.mock.calls[0][0][0];
@@ -294,14 +312,23 @@ describe("page hostname normalization", () => {
 });
 
 describe("waitUntil registration at route entry", () => {
+  beforeEach(() => {
+    resetVisitorSaltCacheForTests();
+  });
   const collectEnv = () => ({
     SITE_EVENTS: siteEventsNamespace,
-    VISITOR_SALT: "test-salt",
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
-        first: vi.fn().mockResolvedValue({ status: "active" }),
+        first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
       })),
+      batch: vi
+        .fn()
+        .mockResolvedValue([
+          { results: [] },
+          { results: [{ salt: "test-salt" }] },
+          { results: [] },
+        ]),
     },
   });
   const fakeContext = (request: Request, env: unknown) => {

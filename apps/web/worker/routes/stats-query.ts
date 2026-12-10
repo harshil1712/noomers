@@ -48,6 +48,7 @@ export async function handleStatsQuery(
         { ...input, site_id: site.domain },
         site.timezone,
         await new GoalsRepository(env.DB).list(site.domain),
+        site.siteKey,
       ),
     );
   } catch (error) {

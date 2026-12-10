@@ -183,4 +183,62 @@ describe("realtime route guard", () => {
     const ws = res.webSocket;
     expect(ws).toBeTruthy();
   });
+
+  it("routes /realtime/:domain to the Durable Object keyed by site_key", async () => {
+    const { SELF } = await import("cloudflare:test");
+    const { migrate, seedSite, verifiedSessionCookie } = await import("./helpers");
+    await migrate();
+    const domain = `rt-${crypto.randomUUID()}.test`;
+    const siteKey = await seedSite(domain);
+    // The event lives only in the site_key-addressed DO; a domain-addressed
+    // DO would report an empty snapshot.
+    await ns.get(ns.idFromName(siteKey)).record(event({ site_id: siteKey }));
+    const cookie = await verifiedSessionCookie("owner@example.com");
+    const res = await SELF.fetch(`https://worker.test/realtime/${domain}`, {
+      headers: {
+        Cookie: cookie,
+        Upgrade: "websocket",
+        Origin: "https://worker.test",
+      },
+    });
+    expect(res.status).toBe(101);
+    const ws = res.webSocket!;
+    ws.accept();
+    const snapshot = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no realtime snapshot")), 5000);
+      ws.addEventListener(
+        "message",
+        (e) => {
+          clearTimeout(timer);
+          resolve(String(e.data));
+        },
+        { once: true },
+      );
+    });
+    ws.close();
+    expect(JSON.parse(snapshot).pageviews30m).toBe(1);
+  });
+
+  it("deleteSite purges the Durable Object keyed by site_key", async () => {
+    const { migrate, seedSite } = await import("./helpers");
+    const { deleteSite } = await import("../worker/sites/service");
+    await migrate();
+    const domain = `del-${crypto.randomUUID()}.test`;
+    const siteKey = await seedSite(domain);
+    const siteStub = ns.get(ns.idFromName(siteKey));
+    await siteStub.record(event({ site_id: siteKey }));
+    expect((await siteStub.realtime()).pageviews30m).toBe(1);
+
+    const result = await deleteSite(env as unknown as Env, domain);
+    expect(result.deleted).toBe(true);
+    // purge() wipes DO storage wholesale — realtime() either returns zeros or
+    // throws on the now-missing events table; both prove erasure.
+    let pageviews = -1;
+    try {
+      pageviews = (await siteStub.realtime()).pageviews30m;
+    } catch {
+      pageviews = 0;
+    }
+    expect(pageviews).toBe(0);
+  });
 });

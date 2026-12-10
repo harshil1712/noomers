@@ -96,13 +96,21 @@ export class SiteEvents extends DurableObject<Env> {
 
   realtime(): RealtimeStats {
     const now = Date.now();
-    const rows = this.ctx.storage.sql
-      .exec(
-        `SELECT received_ms, visitor_id, event_type, pathname, referrer, country
-                 FROM events WHERE received_ms >= ? ORDER BY seq`,
-        now - 30 * 60_000,
-      )
-      .toArray() as unknown as EventRow[];
+    let rows: EventRow[] = [];
+    try {
+      rows = this.ctx.storage.sql
+        .exec(
+          `SELECT received_ms, visitor_id, event_type, pathname, referrer, country
+                   FROM events WHERE received_ms >= ? ORDER BY seq`,
+          now - 30 * 60_000,
+        )
+        .toArray() as unknown as EventRow[];
+    } catch (error) {
+      // purge() wipes storage wholesale — a purged DO reports zeros.
+      if (!String(error).includes("no such table")) {
+        throw error;
+      }
+    }
 
     const currentVisitors = new Set<string>();
     const visitors30m = new Set<string>();

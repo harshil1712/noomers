@@ -145,46 +145,10 @@ const FILTER_COLUMNS: Partial<Record<keyof SearchFilters, string>> = {
 
 const FILTER_COLUMN_LIST = Object.values(FILTER_COLUMNS);
 
-// Canonical event columns shared by the live table and the optional import
-// table; kept in sync with apps/web/pipelines/events.schema.json.
-const DURABLE_EVENT_COLUMNS = [
-  "schema_version",
-  "event_id",
-  "received_at",
-  "site_id",
-  "event_type",
-  "event_name",
-  "event_properties",
-  "url",
-  "hostname",
-  "pathname",
-  "referrer",
-  "interactive",
-  "revenue_amount",
-  "revenue_currency",
-  "engagement_time",
-  "scroll_depth",
-  "country",
-  "region",
-  "city",
-  "browser",
-  "browser_version",
-  "operating_system",
-  "operating_system_version",
-  "device_type",
-  "device_model",
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_term",
-  "utm_content",
-  "visitor_id",
-] as const;
-
 const KEEP_DEDUPLICATED_ROW = "(COALESCE(event_id, '') = '' OR duplicate_rank = 1)";
 
 function deduplicatedEventsCte(
-  table: string,
+  tables: readonly string[],
   siteId: string,
   start: string,
   end: string,
@@ -198,6 +162,27 @@ function deduplicatedEventsCte(
       selectColumns.push(column);
     }
   }
+  const escapedSiteId = sqlString(siteId);
+  const columnList = selectColumns.join(", ");
+  // Every physical table scan carries its own escaped site_id predicate so a
+  // tenant filter can never be dropped by a query rewrite.
+  const source =
+    tables.length === 1
+      ? `${tables[0]}
+            WHERE site_id = ${escapedSiteId}
+                AND received_at >= ${start}
+                AND received_at < ${end}`
+      : `(
+            ${tables
+              .map(
+                (table) => `SELECT ${columnList}
+            FROM ${table}
+            WHERE site_id = ${escapedSiteId}
+                AND received_at >= ${start}
+                AND received_at < ${end}`,
+              )
+              .join("\n            UNION ALL\n            ")}
+        )`;
   return `
         ${cteName} AS (
             SELECT ${selectColumns.join(", ")},
@@ -205,10 +190,7 @@ function deduplicatedEventsCte(
                     PARTITION BY COALESCE(event_id, '')
                     ORDER BY received_at, visitor_id, event_type, event_id
                 ) AS duplicate_rank
-            FROM ${table}
-            WHERE site_id = ${sqlString(siteId)}
-                AND received_at >= ${start}
-                AND received_at < ${end}
+            FROM ${source}
         )`;
 }
 
@@ -322,7 +304,7 @@ function getRows<Row>(payload: R2SQLResponse<Row>): Row[] {
 
 export class R2SQLAPI {
   private readonly endpoint: string;
-  private readonly table: string;
+  private readonly tables: readonly string[];
   private readonly warehouse: string;
 
   constructor(
@@ -340,11 +322,7 @@ export class R2SQLAPI {
     this.warehouse = `${accountId}_${bucket}`;
     const main = validateTableName(table);
     const imported = importTable ? validateTableName(importTable) : undefined;
-    this.table = imported
-      ? `(SELECT ${DURABLE_EVENT_COLUMNS.join(", ")} FROM ${main}
-                UNION ALL
-                SELECT ${DURABLE_EVENT_COLUMNS.join(", ")} FROM ${imported})`
-      : main;
+    this.tables = imported ? [main, imported] : [main];
   }
 
   async query<Row>(query: string, rangeEndMs?: number): Promise<Row[]> {
@@ -418,7 +396,9 @@ export class R2SQLAPI {
       const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(
         "",
       );
-      return new Request(`https://basin-cache.noomers/${encodeURIComponent(this.table)}/${hex}`);
+      return new Request(
+        `https://basin-cache.noomers/${encodeURIComponent(this.tables.join(","))}/${hex}`,
+      );
     } catch {
       return undefined;
     }
@@ -449,7 +429,7 @@ export class R2SQLAPI {
     const lookahead = sqlString(lookaheadDate.toISOString());
     const filterPredicate = filtersToPredicate(filters);
     const query = `
-            WITH ${deduplicatedEventsCte(this.table, siteId, lookback, lookahead, [
+            WITH ${deduplicatedEventsCte(this.tables, siteId, lookback, lookahead, [
               "interactive",
               "engagement_time",
               ...FILTER_COLUMN_LIST,
@@ -606,7 +586,7 @@ export class R2SQLAPI {
         } ELSE NULL END`
       : undefined;
     const eventsCte = `
-            ${deduplicatedEventsCte(this.table, siteId, start, end, [
+            ${deduplicatedEventsCte(this.tables, siteId, start, end, [
               "pathname",
               "hostname",
               "event_name",
@@ -774,7 +754,7 @@ export class R2SQLAPI {
             ,SUM(CASE WHEN ${revenuePreds.join(" OR ")} THEN 1 ELSE 0 END) AS any_rev_count`
       : "";
     const rows = await this.query<Record<string, string | number | null>>(
-      `WITH ${deduplicatedEventsCte(this.table, siteId, start, end, [
+      `WITH ${deduplicatedEventsCte(this.tables, siteId, start, end, [
         "pathname",
         "event_name",
         ...(usesProps ? ["event_properties"] : []),
@@ -879,7 +859,7 @@ export class R2SQLAPI {
     const sessionDimensionExpression = eventDimension || bucketExpression("visit_start");
     const ctes = `
             WITH ${deduplicatedEventsCte(
-              this.table,
+              this.tables,
               siteId,
               sqlString(lookbackDate.toISOString()),
               sqlString(lookaheadDate.toISOString()),
