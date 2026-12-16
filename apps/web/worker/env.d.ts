@@ -26,8 +26,7 @@ interface Env {
   BETTER_AUTH_URL: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
-  OWNER_ADMIN_EMAIL: string;
-  /** "true" closes new sign-ups (email + Google); existing accounts still sign in. */
+  /** "true" closes new sign-ups, "false" keeps them open, unset closes after content/verified users. */
   SIGNUP_DISABLED?: string;
   OAUTH_PROXY_URL?: string;
   OAUTH_PROXY_SECRET?: string;

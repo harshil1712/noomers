@@ -10,11 +10,11 @@ describe("authorizeDashboard", () => {
     });
   });
 
-  test("rejects non-admin user with 403 Forbidden", () => {
+  test("rejects unverified and suspended users with 403 Forbidden", () => {
     const cases: SessionUser[] = [
-      { id: "u1", role: "user" },
-      { id: "u2", role: null },
-      { id: "u3" },
+      { id: "u1", emailVerified: false },
+      { id: "u2", emailVerified: true, banned: true },
+      { id: "u3", emailVerified: true, banned: true, banExpires: new Date(Date.now() + 60_000) },
     ];
     for (const user of cases) {
       expect(authorizeDashboard(user)).toEqual({
@@ -25,8 +25,18 @@ describe("authorizeDashboard", () => {
     }
   });
 
-  test("allows admin user", () => {
-    const admin: SessionUser = { id: "u-admin", role: "admin" };
-    expect(authorizeDashboard(admin)).toEqual({ ok: true, user: admin });
+  test("allows verified users without a role", () => {
+    const user: SessionUser = { id: "u-verified", emailVerified: true };
+    expect(authorizeDashboard(user)).toEqual({ ok: true, user });
+  });
+
+  test("allows a verified user whose ban has expired", () => {
+    const user: SessionUser = {
+      id: "u-expired-ban",
+      emailVerified: true,
+      banned: true,
+      banExpires: new Date(Date.now() - 1),
+    };
+    expect(authorizeDashboard(user)).toEqual({ ok: true, user });
   });
 });

@@ -96,9 +96,8 @@ export class ApiKeysRepository {
           and(
             eq(apiKeys.keyHash, hash),
             isNull(apiKeys.revokedAt),
-            eq(user.role, "admin"),
             eq(user.emailVerified, true),
-            or(isNull(user.banned), eq(user.banned, false)),
+            or(isNull(user.banned), eq(user.banned, false), lte(user.banExpires, new Date())),
           ),
         )
         .get()) ?? null

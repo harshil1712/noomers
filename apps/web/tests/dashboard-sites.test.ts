@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vitest";
-import { migrate, seedSite, verifiedSessionCookie } from "./helpers";
+import { migrate, seedSite, userIdForEmail, verifiedSessionCookie } from "./helpers";
 
 const BASE = "https://worker.test/api/dashboard/sites";
 let cookie = "";
@@ -33,14 +33,21 @@ describe("/api/dashboard/sites mutations", () => {
     expect(res.status).toBe(401);
   });
 
-  test("non-admin → 403", async () => {
-    const other = await verifiedSessionCookie(`u-${crypto.randomUUID()}@t.dev`);
-    const res = await SELF.fetch(BASE, {
-      method: "POST",
-      headers: { Cookie: other, "content-type": "application/json" },
-      body: "{}",
-    });
-    expect(res.status).toBe(403);
+  test("unverified or suspended users → 403", async () => {
+    for (const mark of ["unverified", "banned"] as const) {
+      const email = `u-${mark}-${crypto.randomUUID()}@t.dev`;
+      const other = await verifiedSessionCookie(email);
+      const column = mark === "unverified" ? "email_verified = 0" : "banned = 1";
+      await env.DB.prepare(`UPDATE user SET ${column} WHERE id = ?`)
+        .bind(await userIdForEmail(email))
+        .run();
+      const res = await SELF.fetch(BASE, {
+        method: "POST",
+        headers: { Cookie: other, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(res.status).toBe(403);
+    }
   });
 
   test("create → 201 and listed", async () => {

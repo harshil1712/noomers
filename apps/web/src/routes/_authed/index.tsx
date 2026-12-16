@@ -11,7 +11,7 @@ import { DeltaBadge } from "../../components/dashboard/delta-badge";
 import { PageHeader } from "../../components/page-header";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
 import { AddSiteDialog } from "../../components/dashboard/add-site-dialog";
-import { NotOwnerNotice } from "../../components/dashboard/not-owner-notice";
+import { AccountUnavailableNotice } from "../../components/dashboard/account-unavailable-notice";
 
 const SiteTrend = lazy(() =>
   import("../../components/dashboard/analytics-charts").then((m) => ({ default: m.SiteTrend })),
@@ -267,7 +267,7 @@ function SitesOverview() {
       />
 
       {forbidden ? (
-        <NotOwnerNotice />
+        <AccountUnavailableNotice />
       ) : sitesError ? (
         <Empty
           icon={<WarningCircle size={24} />}

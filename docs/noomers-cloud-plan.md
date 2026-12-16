@@ -1,6 +1,6 @@
 # noomers Cloud: one application, two ways to run it
 
-**Status:** Steps 1–3 are implemented and tested locally. Step 4 is next. No remote migration, Cloud deployment or public signup has been enabled.
+**Status:** Steps 1–4 are implemented and tested locally. No remote migration, Cloud deployment or public signup has been enabled.
 
 ## Decision: a person owns each site
 
@@ -11,9 +11,9 @@ No workspaces, memberships, new roles, invitations, ownership transfers, or acco
 ## Delivery order
 
 1. **Reusable Worker (done locally).** `createApp()` serves self-hosters. A temporary second build added routes and a nested account page without copying the dashboard. Both builds served dashboard links and tracker assets under local test settings. This did not verify a live Cloud deployment.
-2. **Record who owns what (done locally).** One new column, two query indexes, and explicit ownership on new site writes. Keep single-owner access. Do not confuse recording ownership with enforcing it.
+2. **Record who owns what (done locally).** One new column, two query indexes, and explicit ownership on new site writes. That step kept single-owner access. Do not confuse recording ownership with enforcing it.
 3. **Enforce ownership (done locally).** Use the same owner ID for dashboard, API and realtime operations. Test two unrelated owners before admitting any additional users.
-4. **Enable multiple users in isolation (next).** Exercise a separate test deployment without first-user admin promotion. Preserve the default self-hosted sign-in experience. No public signup yet.
+4. **Enable multiple users in isolation (done locally).** Verified users own their own sites and keys without admin promotion. Preserve deployer-controlled signup. No public signup yet.
 5. **Private Cloud and paid pilot.** Verify domain control, pricing, recovery and deletion before onboarding paying customers. Revisit sharing only after real demand.
 
 ## 1. Keep one application
@@ -36,15 +36,15 @@ No workspaces, memberships, new roles, invitations, ownership transfers, or acco
 
 **Why these indexes:** `SitesRepository.list` uses a domain cursor and `ORDER BY domain`, not creation time. The composite index supports that order within an owner. Key lists sort by creation time instead. Keep ownership nullable for recovery; no `NOT NULL` rebuild or blanket admin access to orphaned sites.
 
-**Upgrade:** add `0009` after the current migrations. On a populated install, assign existing sites only if there is exactly one admin in total and that user is verified and not banned. D1 migration SQL cannot read `OWNER_ADMIN_EMAIL`. Never select the oldest user, a key creator, or the next person who signs in. Leave ambiguous ownership unset and require an explicit operator mapping to verified user IDs before enabling owner-scoped access. A fresh install has nothing to backfill and retains the current self-hosted bootstrap.
+**Upgrade:** migration `0009` assigns existing sites only if there is exactly one legacy admin in total and that user is verified and not banned. Never select the oldest user, a key creator, or the next person who signs in. Leave ambiguous ownership unset and require an explicit operator mapping to verified user IDs before enabling owner-scoped access. A fresh install has nothing to backfill.
 
 **Write paths:** dashboard creation uses the authenticated session's `user.id`. Sites API creation uses the validated key's `created_by`. Both call the same site creation method with a required `ownerId`. Never accept an owner ID from the request.
 
-**Key validation:** `created_by` is not a foreign key. In `findActiveByHash`, join the unrevoked key to an existing verified, non-banned user. Apply the current deployment's access policy too: during single-owner operation the user must still be an admin. Have `requireAPIKey` return the owner ID and scope on success. Preserve token hashes, prefixes, existing revocation timestamps, last-used handling and response shapes. A missing creator makes a key unusable without a cleanup job. Never reassign it. Replace synthetic `createdBy: "test"` fixtures with real eligible users.
+**Key validation:** `created_by` is not a foreign key. In `findActiveByHash`, join the unrevoked key to an existing verified, non-banned user. During Steps 2–3 the user also had to be an admin; Step 4 removes that role condition. Have `requireAPIKey` return the owner ID and scope on success. Preserve token hashes, prefixes, existing revocation timestamps, last-used handling and response shapes. A missing creator makes a key unusable without a cleanup job. Never reassign it. Replace synthetic `createdBy: "test"` fixtures with real eligible users.
 
-**Self-hosted deletion and recovery:** Settings promises that deleting a self-hosted login leaves sites and history intact. Use `ON DELETE SET NULL`, not cascade or a late restriction that could fail after sessions and credentials were removed. This also covers admin removal, which bypasses Better Auth's self-service `beforeDelete` hook. The live user join disables orphaned keys in either path. Keep browser collection working for active sites, but never grant dashboard or API access based on a null owner. Cloud must route both self-service deletion and admin removal through the hosted erasure flow below before removing the identity. Never let a direct auth deletion orphan hosted sites.
+**Self-hosted deletion and recovery:** Settings promises that deleting a self-hosted login leaves sites and history intact. Use `ON DELETE SET NULL`, not cascade or a late restriction that could fail after sessions and credentials were removed. Legacy admin removal also bypassed Better Auth's self-service `beforeDelete` hook before Step 4 removed those endpoints. The live user join disables orphaned keys in either path. Keep browser collection working for active sites, but never grant dashboard or API access based on a null owner. Cloud must route self-service deletion through the hosted erasure flow below before removing the identity. Never let a direct auth deletion orphan hosted sites.
 
-**Bootstrap:** guard both default signup availability (`signup.ts`) and automatic first-admin promotion (`auth.ts`) when sites or API keys already exist. Allowing registration must not imply promotion. Keep configured verified-owner recovery separate from assigning data. An operator must explicitly map unresolved sites to verified IDs; do not build a recovery UI for the pilot.
+**Bootstrap:** Step 2 guarded both default signup availability (`signup.ts`) and automatic first-admin promotion (`auth.ts`) when sites or API keys already existed. Allowing registration did not imply promotion. Step 4 removes promotion entirely; keep verified-user recovery separate from assigning data. An operator must explicitly map unresolved sites to verified IDs; do not build a recovery UI for the pilot.
 
 **Readiness:** replace the unscoped `SitesRepository.list()` in `readiness.ts` with a minimal schema probe such as `SELECT 1 FROM sites WHERE owner_id IS NOT NULL LIMIT 1`. An empty result is healthy; a missing table or missing column is not. Keep the existing Basin check and public response unchanged.
 
@@ -57,13 +57,19 @@ An authenticated caller can manage only sites and keys they own. Require an expl
 - **Dashboard:** filter sites before pagination or totals. Resolve the owned site before goals, properties, cache lookups or historical queries, including `mutateGoal`. Clear stale client state on account change. Preserve timezone semantics and the `site_key` predicate on every live and import scan.
 - **API:** scope key listing and revocation by `created_by`. Keep `stats` read-only and `sites` full access only within that owner's sites. Keep `team_id=default` as a compatibility value, not a selector. Unowned sites behave like missing sites.
 - **Mutations:** scope updates, the tombstone insert and every dependent delete in the same batch, not just the final site delete. Purge only the correct realtime object. Preserve immediate deletion behavior and retry failed cleanup.
-- **Realtime and ingestion:** use the owner-filtered site lookup rather than global collection status before a socket opens and close existing connections on loss of access. Preserve browser collection, domain checks, rate limits and privacy guarantees. Never distribute the deployment-wide `SERVER_EVENTS_TOKEN` to customers. Disable it in multi-user mode; add revocable per-site credentials before offering hosted server ingestion.
+- **Realtime and ingestion:** use the owner-filtered site lookup rather than global collection status before a socket opens and close existing connections on loss of access. Preserve browser collection, domain checks, rate limits and privacy guarantees. Leave the deployment-wide `SERVER_EVENTS_TOKEN` unset on shared installations; add revocable per-site credentials before offering hosted server ingestion.
 
 **Gate:** test Alice and Bob with distinct sessions, both key scopes, warm caches, pagination, site creation, updates, goals, deletes, realtime and revoked access through the real Worker. Check both responses and unchanged data on denied operations. Explicitly verify that a denied delete leaves the other site's goals, properties, tombstones and realtime data untouched. Verify that public tracking still works. Once multiple owners are live, roll back only to an owner-aware release.
 
-### Step 4: enable independent accounts deliberately
+### Step 4: role-free independent accounts (done locally)
 
-Keep the self-hosted owner gate by default. In hosted mode, disable both admin bootstrap paths and make signup policy explicit across Better Auth, public config, email verification and OAuth. A verified customer must not become a global administrator. Test simultaneous signups, account closure and recovery in an isolated environment before opening enrollment.
+The public application has no Better Auth admin plugin, owner bootstrap, first-user promotion or admin endpoints. Dashboard, realtime and API-key authorization require a verified, unsuspended user and direct ownership of the site or key. Legacy role, ban and impersonation columns remain only for schema compatibility and ban enforcement; clients cannot write them, expired bans lapse without rewriting fields, and legacy impersonated sessions do not pass the dashboard gate.
+
+Registration is controlled by the deployer with `SIGNUP_DISABLED`: `true` is closed, `false` is open, and unset is a best-effort first-verification gate rather than strict single-user enrollment. Once any verified user, site or API key exists the default gate closes, but concurrent or pending registrants can finish verification. Limit access during setup. Existing sites or keys prevent reopening; deleting a login does not make re-registration recover ownership.
+
+Before exposing an upgraded install, review accounts and keys and revoke any legacy impersonation sessions. Verified ordinary users and demoted legacy admins regain access only to content and unrevoked keys they already own. Active bans remain respected through their expiry. There are no application admin tools; ownership corrections and recovery are explicit operator work and are never automatic on re-registration.
+
+Open signup carries instance-wide risks: domains are unique across the installation, registration alone proves no domain control, and every accepted customer adds query, storage, realtime and support cost. Keep `SERVER_EVENTS_TOKEN` unset on shared installs. Private Cloud must control enrollment, must not use the OAuth proxy or `SERVER_EVENTS_TOKEN` trust paths, and must gate direct auth deletion behind managed erasure before launch; those hosted controls are not implemented in this step.
 
 ## 3. Prove the economics before promising limits
 

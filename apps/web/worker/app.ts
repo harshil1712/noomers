@@ -104,7 +104,7 @@ export function createApp(options: AppOptions = {}) {
   app.route("/", publicConfigRoutes);
 
   // Better Auth handler — catches all /api/auth/* requests (sign-in, sign-up,
-  // email verification, reset, admin plugin endpoints, OAuth callbacks).
+  // email verification, reset, OAuth callbacks).
   // Mutations are IP-rate-limited (brute-force surface).
   app.use("/api/auth/*", async (c, next) => {
     if (c.req.method === "POST") return authRateLimit(c, next);
@@ -116,7 +116,7 @@ export function createApp(options: AppOptions = {}) {
     return new Response(res.body, res);
   });
 
-  // Dashboard data API — session + admin only (single-owner dashboard).
+  // Dashboard data API — verified, unsuspended session required.
   app.route("/", dashboard.dashboardApi);
 
   // Core routes take precedence; extensions must run before the API and asset fallbacks.

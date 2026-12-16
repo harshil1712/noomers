@@ -2,7 +2,7 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, test } from "vitest";
 import { beforeAll } from "vitest";
-import { migrate, seedGoal, seedSite, verifiedSessionCookie } from "./helpers";
+import { migrate, seedGoal, seedSite, userIdForEmail, verifiedSessionCookie } from "./helpers";
 
 const BASE = "https://worker.test/api/dashboard";
 let cookie = "";
@@ -27,16 +27,20 @@ describe("/api/dashboard/* auth", () => {
     expect(res.status).toBe(401);
   });
 
-  test("non-admin signed-in → 403", async () => {
+  test("suspended signed-in user → 403", async () => {
     await migrate();
-    const cookie = await verifiedSessionCookie(`u-${crypto.randomUUID()}@t.dev`);
+    const email = `u-${crypto.randomUUID()}@t.dev`;
+    const cookie = await verifiedSessionCookie(email);
+    await env.DB.prepare("UPDATE user SET banned = 1 WHERE id = ?")
+      .bind(await userIdForEmail(email))
+      .run();
     const res = await SELF.fetch(`${BASE}/stats?site=x`, {
       headers: { Cookie: cookie },
     });
     expect(res.status).toBe(403);
   });
 
-  test("admin → sites list", async () => {
+  test("verified user → sites list", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain, { ownerId });
@@ -46,7 +50,7 @@ describe("/api/dashboard/* auth", () => {
     expect(body.sites).toContain(domain);
   });
 
-  test("admin → stats shape (Basin not configured errors or returns metrics)", async () => {
+  test("verified user → stats shape (Basin not configured errors or returns metrics)", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain, { ownerId });
@@ -58,7 +62,7 @@ describe("/api/dashboard/* auth", () => {
     expect([200, 500]).toContain(res.status);
   });
 
-  test("admin → paths breakdown shape", async () => {
+  test("verified user → paths breakdown shape", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain, { ownerId });

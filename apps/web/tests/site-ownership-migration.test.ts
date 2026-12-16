@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { applyD1Migrations, env, reset, SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, test } from "vite-plus/test";
-import { seedApiKey, seedUser } from "./helpers";
+import { seedApiKey, seedSite, seedUser } from "./helpers";
 
 const migrations = env.TEST_MIGRATIONS!;
 const ownership = migrations.findIndex((m) => m.name === "0009_site_ownership.sql");
@@ -45,10 +45,13 @@ describe("0009_site_ownership migration", () => {
 
   test.each([
     ["zero admins", []],
-    ["an unverified admin", [{ emailVerified: false }]],
-    ["a banned admin", [{ banned: true }]],
-    ["two eligible admins", [{}, {}]],
-    ["one eligible and two ineligible admins", [{}, { emailVerified: false }, { banned: true }]],
+    ["an unverified admin", [{ emailVerified: false, role: "admin" }]],
+    ["a banned admin", [{ banned: true, role: "admin" }]],
+    ["two eligible admins", [{ role: "admin" }, { role: "admin" }]],
+    [
+      "one eligible and two ineligible admins",
+      [{ role: "admin" }, { emailVerified: false, role: "admin" }, { banned: true, role: "admin" }],
+    ],
   ])("%s leave populated legacy sites unowned and preserve identity", async (_label, users) => {
     for (const user of users) await seedUser(user);
     await applyD1Migrations(env.DB, migrations);
@@ -58,19 +61,26 @@ describe("0009_site_ownership migration", () => {
   });
 
   test("one eligible admin receives populated legacy sites without changing identity", async () => {
-    await seedUser({ id: "owner-1", banned: null });
+    await seedUser({ id: "owner-1", banned: null, role: "admin" });
     const key = await seedApiKey("sites", "owner-1");
+    const ordinaryId = await seedUser({ role: "user" });
+    const ordinaryKey = await seedApiKey("sites", ordinaryId);
     await applyD1Migrations(env.DB, migrations);
 
     expect(await ownerOf()).toBe("owner-1");
     await expectLegacyIdentity();
-    expect(
-      (
-        await SELF.fetch("https://worker.test/api/v1/sites", {
-          headers: { Authorization: `Bearer ${key}` },
-        })
-      ).status,
-    ).toBe(200);
+    await seedSite("unowned.example");
+    for (const [token, domains] of [
+      [key, ["legacy.example"]],
+      [ordinaryKey, []],
+    ] as const) {
+      const result = await SELF.fetch("https://worker.test/api/v1/sites", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(result.status).toBe(200);
+      const { sites } = await result.json<{ sites: { domain: string }[] }>();
+      expect(sites.map((site) => site.domain)).toEqual(domains);
+    }
   });
 
   test("legacy writers can still insert NULL owners after the upgrade", async () => {

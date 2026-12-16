@@ -362,7 +362,7 @@ function SitesSettings() {
     >
       {forbidden ? (
         <Text variant="secondary" size="sm">
-          Only the owner account can manage sites.
+          This account can't manage sites.
         </Text>
       ) : loadError ? (
         <Banner
@@ -543,7 +543,7 @@ function ApiKeysSection() {
       )}
       {forbidden ? (
         <Text variant="secondary" size="sm">
-          Only the owner account can manage API keys.
+          This account can't manage API keys.
         </Text>
       ) : error ? (
         <Banner

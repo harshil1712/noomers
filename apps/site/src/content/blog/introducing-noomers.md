@@ -2,7 +2,7 @@
 title: "Introducing noomers: privacy-first self-hosted analytics"
 description: "Self-hosted web analytics on Cloudflare — a tiny tracker, realtime Durable Objects, and durable history in Basin SQL."
 pubDate: 2026-11-02
-updatedDate: 2026-11-02
+updatedDate: 2026-12-16
 author: "noomers team"
 tags: ["announcement", "privacy", "cloudflare"]
 tldr: "noomers gives you Plausible-style analytics that live entirely inside your own Cloudflare account: a cookieless tracker, realtime Durable Objects, and durable history via Basin Pipelines → R2 → Iceberg → Basin SQL."
@@ -27,4 +27,4 @@ There are no cookies. Raw IP addresses and full user-agent strings are never per
 
 ## What's included
 
-The dashboard (single-owner, Better Auth admin) shows stats, timeseries, realtime visitors, goals, and breakdown cards. Collection works through `/collect`, plus the Plausible-compatible Sites and Stats APIs for automation.
+Each person signs in through Better Auth and sees only their own sites. The dashboard shows stats, timeseries, realtime visitors, goals, and breakdown cards. Collection works through `/collect`, plus the Plausible-compatible Sites and Stats APIs for automation.

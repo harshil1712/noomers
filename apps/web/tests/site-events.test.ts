@@ -143,11 +143,15 @@ describe("realtime route guard", () => {
     expect(res.status).toBe(401);
   });
 
-  it("rejects a signed-in non-admin user (403)", async () => {
+  it("rejects a signed-in suspended user (403)", async () => {
     const { SELF } = await import("cloudflare:test");
-    const { migrate, verifiedSessionCookie } = await import("./helpers");
+    const { migrate, userIdForEmail, verifiedSessionCookie } = await import("./helpers");
     await migrate();
-    const cookie = await verifiedSessionCookie(`user-${crypto.randomUUID()}@t.dev`);
+    const email = `user-${crypto.randomUUID()}@t.dev`;
+    const cookie = await verifiedSessionCookie(email);
+    await env.DB.prepare("UPDATE user SET banned = 1 WHERE id = ?")
+      .bind(await userIdForEmail(email))
+      .run();
     const res = await SELF.fetch(rtUrl, {
       headers: { Cookie: cookie },
     });
@@ -241,8 +245,6 @@ describe("realtime route guard", () => {
     const bobEmail = `bob-${crypto.randomUUID()}@t.dev`;
     await signUp(bobEmail);
     await verifyLatest(bobEmail);
-    const bobId = await userIdForEmail(bobEmail);
-    await env.DB.prepare("UPDATE user SET role = 'admin' WHERE id = ?").bind(bobId).run();
     const bobSignIn = await signIn(bobEmail);
     const bobCookie = bobSignIn.headers.get("set-cookie") ?? "";
 

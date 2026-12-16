@@ -33,15 +33,14 @@ Cloudflare's API spec, custom domains, static-asset upload sessions and Worker P
 accept only Workers Scripts Write. Secrets Store is for Alchemy's state store
 (`alchemy-state-store`). No DNS permission is needed (custom domains create their own records).
 
-| Secret                                      | Scope                                                                         | Notes                                         |
-| ------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`                      | see the token table above                                                     | Repository secret, shared by preview and prod |
-| `CLOUDFLARE_ACCOUNT_ID`                     | Account ID (dashboard → overview)                                             |                                               |
-| `CLOUDFLARE_ZONE_ID`                        | Zone ID for the apex domain                                                   | Prod only — Turnstile + Email                 |
-| `WORKERS_DEV_SUBDOMAIN`                     | your `*.workers.dev` subdomain                                                | Used to build preview URLs                    |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth client; redirect `https://app.<domain>/api/auth/callback/google` | Optional — empty disables Google              |
-| `OWNER_ADMIN_EMAIL`                         | verified owner email for admin bootstrap                                      | Set before first signup on a fresh install    |
-| `SIGNUP_DISABLED`                           | `production` **variable** (not secret) — `true` closed, `false` always open   | Unset closes on any admin, site or API key    |
+| Secret                                      | Scope                                                                         | Notes                                          |
+| ------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`                      | see the token table above                                                     | Repository secret, shared by preview and prod  |
+| `CLOUDFLARE_ACCOUNT_ID`                     | Account ID (dashboard → overview)                                             |                                                |
+| `CLOUDFLARE_ZONE_ID`                        | Zone ID for the apex domain                                                   | Prod only — Turnstile + Email                  |
+| `WORKERS_DEV_SUBDOMAIN`                     | your `*.workers.dev` subdomain                                                | Used to build preview URLs                     |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth client; redirect `https://app.<domain>/api/auth/callback/google` | Optional — empty disables Google               |
+| `SIGNUP_DISABLED`                           | `production` **variable** (not secret) — `true` closed, `false` always open   | Unset closes on any verified user, site or key |
 
 **First deploy:** a new project's first PR can't get a Worker Preview —
 previews are versions of the production Workers, which don't exist until the
@@ -115,11 +114,23 @@ Managed snapshot expiration on the Data Catalog (enabled in
   step once at cutover (continuing visitors count as new until the next
   daily rotation).
 
+## Upgrade to role-free access
+
+`OWNER_ADMIN_EMAIL` no longer grants access. The application has no admin role or admin endpoints. All verified, unsuspended users can create sites and use their own sites and unrevoked API keys. **Review existing accounts and keys before upgrading**, especially if you previously removed someone's admin role to disable access.
+
+Once the old Worker stops serving requests, revoke any legacy impersonation sessions in D1 before reopening access. The dashboard rejects these sessions, but Better Auth's account endpoints can still accept them until they expire:
+
+```sql
+DELETE FROM session WHERE impersonated_by IS NOT NULL;
+```
+
+To suspend a user, set `banned = 1` and set `ban_expires` to `NULL` for an indefinite suspension or a Unix timestamp in milliseconds for a temporary one. Also revoke their existing sessions with `DELETE FROM session WHERE user_id = ?`, binding the intended Better Auth user ID. A suspension blocks new sign-ins, dashboard access and API keys. Temporary suspensions lapse at expiry without rewriting the row.
+
 ## Recover a self-hosted login
 
-If the last admin deletes their login, sites and history remain. Existing sites or API keys block both default signup and automatic first-admin promotion. Set `OWNER_ADMIN_EMAIL` to the intended owner and temporarily set `SIGNUP_DISABLED=false` if they need to register. Have them verify their email and sign in, then restore the signup setting.
+If a user deletes their login, sites and history remain. Existing sites or API keys keep default signup closed, so temporarily set `SIGNUP_DISABLED=false` if a replacement user needs to register. Have them verify their email and sign in, then restore the signup setting.
 
-The new login gets a new user ID, even for the same email. Verify ownership and explicitly assign only the intended unowned sites to that ID in D1. Create new API keys; old keys do not transfer. A temporary ban also disables keys until Better Auth clears the ban on sign-in or an admin lifts it.
+The new login gets a new user ID, even for the same email. Verify ownership and explicitly assign only the intended unowned sites to that ID in D1. Create new API keys; old keys do not transfer.
 
 ### Ownership, realtime access, and cleanup timing
 
@@ -127,7 +138,7 @@ Upgraded installs can intentionally contain sites with `owner_id NULL` when the 
 
 Realtime WebSockets carry a five-minute access lease. Loss of access is enforced when the Durable Object closes an expired socket with code `4001`; because enforcement is lease-based and checked on the realtime tick, revocation takes about five minutes rather than being instantaneous. Deleting a site closes its realtime sockets and attempts to purge that site's realtime object immediately; if the purge fails, the worker retries it once inline with a fresh object stub; if both attempts fail, the deletion response remains a warning. With normal alarm delivery, the realtime buffer self-expires within 45 minutes after a failed purge (30-minute retention plus a 15-minute idle tick). Later manual Iceberg erasure is still the operator-run process documented above — no guaranteed physical cleanup deadline is implied.
 
-`SERVER_EVENTS_TOKEN` is a deployment-wide self-hosting escape hatch. Keep it self-host only and do not distribute it to customers; it must be disabled by the future hosted-mode step before multi-customer server ingestion is offered.
+Leave `SERVER_EVENTS_TOKEN` unset on shared installations. It applies to every site, not just one user's sites.
 
 ## Before going live
 
@@ -138,8 +149,13 @@ Realtime WebSockets carry a five-minute access lease. Loss of access is enforced
   returns `ready` before pointing real sites at it. It's public and
   per-IP rate-limited; it reports only overall status and per-component
   ok flags — failures are logged to Workers Observability, not the body.
-- Set `OWNER_ADMIN_EMAIL` before the public URL is live, or the first
-  stranger to sign up becomes admin.
+- Control enrollment before the public URL is live. With
+  `SIGNUP_DISABLED` unset, closure after the first verified user is
+  best-effort rather than strict single-user enrollment: concurrent or
+  pending registrants can finish verification. Limit access during setup;
+  existing sites or API keys keep the default gate closed. Only open
+  registration to people you trust: each user can incur usage costs and
+  register any available domain without proving control of it.
 - Optional: if a site sees collection abuse, add a Cloudflare WAF
   rate-limiting rule on `/collect` (not provisioned).
 - The `Uptime` workflow probes `/api/health/ready` every 30 minutes; a

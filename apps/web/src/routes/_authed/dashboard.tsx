@@ -25,7 +25,7 @@ import { themeColor, useIsDark } from "../../lib/use-is-dark";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
 import { AddSiteDialog } from "../../components/dashboard/add-site-dialog";
 import { TrackerSnippetBlock } from "../../components/dashboard/tracker-snippet-block";
-import { NotOwnerNotice } from "../../components/dashboard/not-owner-notice";
+import { AccountUnavailableNotice } from "../../components/dashboard/account-unavailable-notice";
 import {
   dashboardApi,
   type BreakdownCard,
@@ -260,6 +260,7 @@ function Dashboard() {
   const query: DashboardQuery = { site, interval, filters, nonce };
   const registered = sites?.includes(site);
   const realtime = useRealtime(registered ? site : "");
+  if (forbidden) return <AccountUnavailableNotice />;
   if (site && sites && !sitesError && !registered) {
     return (
       <Empty
@@ -380,9 +381,7 @@ function Dashboard() {
         />
       )}
 
-      {forbidden ? (
-        <NotOwnerNotice />
-      ) : sitesError ? (
+      {sitesError ? (
         <Surface className="rounded-xl p-8 text-center">
           <Text variant="heading3" as="h2">
             Couldn&apos;t load your sites

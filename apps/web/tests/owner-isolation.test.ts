@@ -21,10 +21,10 @@ import type { DurableEvent } from "../worker/analytics/collect";
 
 const ORIGIN = "https://worker.test";
 
-type Admin = { id: string; cookie: string };
+type UserAccount = { id: string; cookie: string };
 
-let alice: Admin;
-let bob: Admin;
+let alice: UserAccount;
+let bob: UserAccount;
 let aliceSites: string[];
 let bobSite = "";
 let orphanSite = "";
@@ -35,11 +35,10 @@ let aliceStatsKey = "";
 let bobSitesKey = "";
 let bobStatsKey = "";
 
-async function createAdmin(email: string): Promise<Admin> {
+async function createUserAccount(email: string): Promise<UserAccount> {
   await signUp(email);
   await verifyLatest(email);
   const id = await userIdForEmail(email);
-  await env.DB.prepare("UPDATE user SET role = 'admin' WHERE id = ?").bind(id).run();
   const signedIn = await signIn(email);
   expect(signedIn.status).toBe(200);
   return { id, cookie: signedIn.headers.get("set-cookie") ?? "" };
@@ -60,10 +59,10 @@ function api(path: string, token: string, method = "GET", body?: unknown) {
   });
 }
 
-function dash(path: string, admin: Admin, method = "GET", body?: BodyInit) {
+function dash(path: string, account: UserAccount, method = "GET", body?: BodyInit) {
   return SELF.fetch(`${ORIGIN}${path}`, {
     method,
-    headers: { Cookie: admin.cookie },
+    headers: { Cookie: account.cookie },
     ...(body === undefined ? {} : { body }),
   });
 }
@@ -136,8 +135,8 @@ async function tableCounts(domain: string) {
 beforeAll(async () => {
   await migrate();
   const suffix = crypto.randomUUID().slice(0, 8);
-  alice = await createAdmin(`alice-${suffix}@t.dev`);
-  bob = await createAdmin(`bob-${suffix}@t.dev`);
+  alice = await createUserAccount(`alice-${suffix}@t.dev`);
+  bob = await createUserAccount(`bob-${suffix}@t.dev`);
 
   orphanSite = `0-${suffix}.test`;
   aliceSites = [`1-${suffix}.test`, `3-${suffix}.test`, `5-${suffix}.test`];
@@ -519,10 +518,10 @@ describe("owner isolation", () => {
       dashboardAccessorCalls++;
       return r2;
     };
-    const ctx = (admin: Admin) => ({
+    const ctx = (account: UserAccount) => ({
       env: env,
       sessionAnalytics: dashboardAnalytics,
-      user: { id: admin.id, role: "admin" },
+      user: { id: account.id, emailVerified: true },
     });
     const statsUrl = () =>
       new Request(`${ORIGIN}/api/dashboard/stats?site=${aliceSites[0]}&interval=7d`);
@@ -672,12 +671,12 @@ describe("owner isolation", () => {
 
   test("signing out ends realtime access and the lease sweep closes the socket with 4001", async () => {
     const suffix = crypto.randomUUID().slice(0, 8);
-    const admin = await createAdmin(`realtime-${suffix}@t.dev`);
+    const account = await createUserAccount(`realtime-${suffix}@t.dev`);
     const domain = `rt-${suffix}.test`;
-    const siteKey = await seedSite(domain, { ownerId: admin.id });
+    const siteKey = await seedSite(domain, { ownerId: account.id });
 
     const upgrade = await SELF.fetch(`${ORIGIN}/realtime/${domain}`, {
-      headers: { Origin: ORIGIN, Cookie: admin.cookie, Upgrade: "websocket" },
+      headers: { Origin: ORIGIN, Cookie: account.cookie, Upgrade: "websocket" },
     });
     expect(upgrade.status).toBe(101);
     const socket = upgrade.webSocket!;
@@ -693,7 +692,7 @@ describe("owner isolation", () => {
     const signOut = await SELF.fetch(`${ORIGIN}/api/auth/sign-out`, {
       method: "POST",
       headers: {
-        Cookie: admin.cookie,
+        Cookie: account.cookie,
         // Cookie-authenticated POSTs must come from the trusted BETTER_AUTH_URL origin.
         Origin: "http://localhost:8787",
         "content-type": "application/json",
@@ -710,10 +709,10 @@ describe("owner isolation", () => {
     expect(await closed).toBe(4001);
 
     const reconnect = await SELF.fetch(`${ORIGIN}/realtime/${domain}`, {
-      headers: { Origin: ORIGIN, Cookie: admin.cookie, Upgrade: "websocket" },
+      headers: { Origin: ORIGIN, Cookie: account.cookie, Upgrade: "websocket" },
     });
     expect(reconnect.status).toBe(401);
-    expect((await dash("/api/dashboard/sites", admin)).status).toBe(401);
+    expect((await dash("/api/dashboard/sites", account)).status).toBe(401);
   });
 
   test("deleteSite retries a purge failure once inline and reports failure after both attempts", async () => {

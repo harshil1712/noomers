@@ -67,7 +67,7 @@ describe("ApiKeysRepository", () => {
     expect(await repo.revoke(crypto.randomUUID(), ownerId)).toBe(false);
   });
 
-  test("findActiveByHash returns ownership only for an eligible admin creator", async () => {
+  test("findActiveByHash returns ownership for a verified ordinary creator", async () => {
     const repo = repository();
     const ownerId = await seedUser();
     const { key, apiKey } = await repo.create({ name: "x", scope: "stats", createdBy: ownerId });
@@ -84,14 +84,30 @@ describe("ApiKeysRepository", () => {
 
   test.each([
     ["missing user", undefined],
-    ["plain user", { role: "user" }],
-    ["unverified admin", { emailVerified: false }],
-    ["banned admin", { banned: true }],
+    ["unverified user", { emailVerified: false }],
+    ["banned user", { banned: true }],
+    ["user with a future ban", { banned: true, banExpires: new Date(Date.now() + 60_000) }],
   ])("findActiveByHash rejects a key whose creator is %s", async (_label, userOpts) => {
     const repo = repository();
     const createdBy = userOpts === undefined ? crypto.randomUUID() : await seedUser(userOpts);
     const { key } = await repo.create({ name: "x", scope: "stats", createdBy });
     expect(await repo.findActiveByHash(await hashApiKey(key))).toBeNull();
+  });
+
+  test("findActiveByHash accepts an expired ban without clearing it", async () => {
+    const repo = repository();
+    const ownerId = await seedUser({ banned: true, banExpires: new Date(Date.now() - 1_000) });
+    const { key, apiKey } = await repo.create({ name: "x", scope: "stats", createdBy: ownerId });
+    expect(await repo.findActiveByHash(await hashApiKey(key))).toMatchObject({
+      id: apiKey.id,
+      ownerId,
+    });
+    const row = await db()
+      .prepare("SELECT banned, ban_expires FROM user WHERE id = ?")
+      .bind(ownerId)
+      .first<{ banned: number; ban_expires: number | null }>();
+    expect(row?.banned).toBe(1);
+    expect(row?.ban_expires).toEqual(expect.any(Number));
   });
 
   test("findActiveByHash accepts a null banned flag as unbanned", async () => {

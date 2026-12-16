@@ -47,7 +47,6 @@ jobs:
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          OWNER_ADMIN_EMAIL: ${{ secrets.OWNER_ADMIN_EMAIL }}
           SIGNUP_DISABLED: ${{ vars.SIGNUP_DISABLED }}
           SERVER_EVENTS_TOKEN: ${{ secrets.SERVER_EVENTS_TOKEN }}
           CF_TRACKER_SCRIPT_NAME: ${{ vars.CF_TRACKER_SCRIPT_NAME }}

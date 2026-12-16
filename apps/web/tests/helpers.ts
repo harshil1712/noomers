@@ -82,16 +82,17 @@ export async function seedUser(
   opts: {
     id?: string;
     email?: string;
-    role?: string;
+    role?: string | null;
     emailVerified?: boolean;
     banned?: boolean | null;
+    banExpires?: Date | null;
   } = {},
 ) {
   const id = opts.id ?? crypto.randomUUID();
   const now = Date.now();
   await env.DB.prepare(
-    `INSERT INTO user (id, name, email, email_verified, created_at, updated_at, role, banned)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO user (id, name, email, email_verified, created_at, updated_at, role, banned, ban_expires)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -100,8 +101,9 @@ export async function seedUser(
       opts.emailVerified === false ? 0 : 1,
       now,
       now,
-      opts.role ?? "admin",
+      opts.role ?? null,
       opts.banned === undefined ? 0 : opts.banned === null ? null : opts.banned ? 1 : 0,
+      opts.banExpires?.getTime() ?? null,
     )
     .run();
   return id;

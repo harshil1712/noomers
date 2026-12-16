@@ -344,7 +344,7 @@ export function cardBreakdown(c: Ctx, r: Request, card: string) {
 }
 
 /**
- * `/api/dashboard/*` sub-router — session + admin gate first, then the
+ * `/api/dashboard/*` sub-router — verified-session gate first, then the
  * per-card handlers with a shared Ctx (env + analytics seam).
  */
 export const dashboardApi = new Hono<{

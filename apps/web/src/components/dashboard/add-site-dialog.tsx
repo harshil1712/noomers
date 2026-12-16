@@ -102,7 +102,7 @@ export function AddSiteDialog({
       setAdded({ domain: site.domain });
     } catch (err) {
       if (err instanceof DashboardApiError && err.status === 403) {
-        setError("Only the owner account can add sites.");
+        setError("This account can't manage sites.");
       } else {
         setError(err instanceof Error ? err.message : "Couldn't add the site.");
       }

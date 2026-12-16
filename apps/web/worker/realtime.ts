@@ -23,7 +23,7 @@ export async function handleRealtime(request: Request, env: Env, url: URL): Prom
       return new Response("Forbidden", { status: 403 });
     }
   }
-  // Dashboard session (Better Auth) — realtime is an admin-only surface.
+  // Dashboard session (Better Auth) — realtime is a verified-account surface.
   const { authorizeDashboard, getSessionUser } = await import("./authz");
   const { SitesRepository } = await import("./sites/repository");
   const user = await getSessionUser(request, env);
