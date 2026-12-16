@@ -9,7 +9,7 @@
 ## Audience
 
 - **Primary user:** developers self-hosting their analytics — privacy-conscious site owners who want Cloudflare-scale infra without SaaS analytics bills or data sharing.
-- **Deployment model:** single-owner. One admin (Better Auth, `OWNER_ADMIN_EMAIL` bootstrap) owns the dashboard and all registered sites; sign-ups can be closed with `SIGNUP_DISABLED`.
+- **Deployment model:** self-hosted multi-user with deployer-controlled enrollment. Verified, unsuspended users own their dashboard content directly; there is no application admin role.
 - **Job to be done:** know who's visiting, from where, on what — with cookies-free, IP-free tracking and data that stays in the owner's own account.
 
 ## What it ships
@@ -19,8 +19,8 @@
 - Realtime: per-site SiteEvents Durable Object; `/realtime/:siteId` WebSocket into the dashboard.
 - History: Basin Pipeline → R2 → Iceberg, queried through Basin SQL; optional import table UNION.
 - APIs: Plausible Sites API (`/api/v1/*`), Stats API (`/api/v1/query`), goal/custom-prop management — dashboard-managed API keys (Settings → API keys).
-- Dashboard: admin-gated SPA — stats, timeseries, realtime, goals, paginated breakdown cards, URL-driven filters.
-- Auth: Better Auth (email verification required, optional Google sign-in, Turnstile, per-IP auth rate limiting, admin plugin).
+- Dashboard: owner-scoped SPA — stats, timeseries, realtime, goals, paginated breakdown cards, URL-driven filters.
+- Auth: Better Auth (email verification required, optional Google sign-in, Turnstile, per-IP auth rate limiting).
 - Infra: all in `alchemy.run.ts`; PR previews; production deploys from main with smoke tests; Workers Observability.
 
 ## Positioning
@@ -29,6 +29,12 @@
 - Privacy guarantees are architecture, not policy: salted daily-rotating visitor IDs, no raw IP/UA persistence, no cross-day/site/device linking.
 - Self-hosted = data sovereignty: events never leave the owner's Cloudflare account.
 
+## Open-source direction
+
+- Keep the complete analytics application independently deployable. The self-hosted Worker uses `createApp()`; another deployment can add routes without copying the dashboard or analytics code.
+- Users own sites directly. Self-hosted enrollment remains deployer-controlled. If we add collaboration later, owners will share individual sites rather than manage an organization.
+- Deleting a self-hosted login preserves sites and history. In Cloud, confirming account deletion stops collection and access immediately and starts permanent erasure of the account, every owned site and all associated data. Canceling a subscription is a separate action.
+
 ## Non-goals
 
-- Multi-tenant/billing/team features, site-scoped API keys, full Plausible parity, a hosted SaaS offering.
+- Operating a hosted service or handling billing in this repository, site-scoped API keys, full Plausible parity.

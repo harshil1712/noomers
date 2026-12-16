@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Hono } from "hono";
-import { authorizeDashboard, authorizeSite, getSessionUser, type SessionUser } from "../authz";
+import { authorizeDashboard, getSessionUser, type SessionUser } from "../authz";
 import { sessionAnalyticsFactory } from "../lib/context";
 import { getFiltersFromSearchParams, paramsFromUrl } from "../lib/utils";
 import {
@@ -33,19 +33,19 @@ export type Ctx = {
 async function resolveSiteContext(
   c: Ctx,
   site: string,
-): Promise<{ timezone: string; siteKey: string } | Response> {
+): Promise<{ domain: string; timezone: string; siteKey: string } | Response> {
+  const auth = authorizeDashboard(c.user);
+  if (!auth.ok) return Response.json({ error: auth.message }, { status: auth.status });
   let record;
   try {
-    record = await new SitesRepository(c.env.DB).get(site);
+    record = await new SitesRepository(c.env.DB).get(site, auth.user.id);
   } catch {
     return Response.json({ error: "Site registry unavailable" }, { status: 503 });
   }
   if (!record) {
     return Response.json({ error: "Site not found" }, { status: 404 });
   }
-  const auth = authorizeSite(c.user, record.siteKey);
-  if (!auth.ok) return Response.json({ error: auth.message }, { status: auth.status });
-  return { timezone: record.timezone || "Etc/UTC", siteKey: record.siteKey };
+  return { domain: record.domain, timezone: record.timezone || "Etc/UTC", siteKey: record.siteKey };
 }
 
 function dateRange(interval: string, tz: string): { startDate: Date; endDate: Date } | null {
@@ -161,7 +161,10 @@ function toCountryRows(rows: CountRow[]): CountRow[] {
 
 /** GET /api/dashboard/sites — registered site domains (+ timezone details). */
 export async function listSites(c: Ctx) {
-  const { sites } = await new SitesRepository(c.env.DB).list({ limit: 100 });
+  const { sites } = await new SitesRepository(c.env.DB).list({
+    ownerId: c.user.id,
+    limit: 100,
+  });
   return Response.json({
     sites: sites.map(({ domain }) => domain),
     details: sites.map(({ domain, timezone }) => ({ domain, timezone })),
@@ -235,8 +238,8 @@ export async function goals(c: Ctx, request: Request) {
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
   const { startDate, endDate } = range;
-  const repository = new GoalsRepository(c.env.DB);
-  const goalList = await repository.list(site);
+  const repository = new GoalsRepository(c.env.DB, c.user.id);
+  const goalList = await repository.list(siteCtx.domain);
   const analytics = c.sessionAnalytics();
   const result = await analytics.getGoalBreakdown(siteKey, startDate, endDate, filters, goalList);
   return Response.json({
@@ -273,17 +276,21 @@ export async function mutateGoal(c: Ctx, request: Request) {
     return Response.json({ error: "Invalid goal action" }, { status: 400 });
   }
   const body = parsed.data;
-  const repository = new GoalsRepository(c.env.DB);
+  const siteCtx = await resolveSiteContext(c, body.site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const repository = new GoalsRepository(c.env.DB, c.user.id);
   if (body.intent === "create") {
-    await repository.create({
-      siteId: body.site,
+    const goal = await repository.create({
+      siteId: siteCtx.domain,
       name: body.name || "",
       type: (body.type || "") as GoalType,
       value: body.value || "",
       currency: body.currency,
     });
+    if (!goal) return Response.json({ error: "Site not found" }, { status: 404 });
   } else {
-    await repository.delete(body.site, body.id || "");
+    const deleted = await repository.delete(siteCtx.domain, body.id || "");
+    if (!deleted) return Response.json({ error: "Goal not found" }, { status: 404 });
   }
   return Response.json({ ok: true });
 }
@@ -337,18 +344,17 @@ export function cardBreakdown(c: Ctx, r: Request, card: string) {
 }
 
 /**
- * `/api/dashboard/*` sub-router — session + admin gate first, then the
+ * `/api/dashboard/*` sub-router — verified-session gate first, then the
  * per-card handlers with a shared Ctx (env + analytics seam).
  */
 export const dashboardApi = new Hono<{
   Bindings: Env;
-  Variables: { ctx: Ctx; userId: string };
+  Variables: { ctx: Ctx };
 }>()
   .use("/api/dashboard/*", async (c, next) => {
     const user = await getSessionUser(c.req.raw, c.env);
     const auth = authorizeDashboard(user);
     if (!auth.ok) return c.json({ error: auth.message }, auth.status);
-    c.set("userId", auth.user.id);
     c.set("ctx", {
       env: c.env,
       sessionAnalytics: sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
@@ -370,7 +376,7 @@ export const dashboardApi = new Hono<{
   .post("/api/dashboard/goals", (c) => mutateGoal(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/props", (c) => props(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/api-keys", (c) => listApiKeys(c.get("ctx")))
-  .post("/api/dashboard/api-keys", (c) => createApiKey(c.get("ctx"), c.req.raw, c.get("userId")))
+  .post("/api/dashboard/api-keys", (c) => createApiKey(c.get("ctx"), c.req.raw))
   .delete("/api/dashboard/api-keys/:id", (c) => revokeApiKey(c.get("ctx"), c.req.param("id")))
   // Single dynamic card route — after the explicit routes above.
   .get("/api/dashboard/:card", (c) => cardBreakdown(c.get("ctx"), c.req.raw, c.req.param("card")));

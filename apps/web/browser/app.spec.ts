@@ -2,7 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 
 const owner = {
   session: { id: "session" },
-  user: { id: "owner", name: "Site owner", email: "owner@example.org", role: "admin" },
+  user: {
+    id: "owner",
+    name: "Site user",
+    email: "user@example.org",
+    emailVerified: true,
+  },
 };
 const domain = "example.org";
 const sites = { sites: [domain], details: [{ domain, timezone: "UTC" }] };
@@ -109,23 +114,97 @@ test("switching dashboard metrics and themes reuses the current period", async (
   expect(requests.map((url) => new URL(url).searchParams.get("interval"))).toEqual(["7d", "day"]);
 });
 
-test("settings can recover a failed site list in place", async ({ page }) => {
+for (const status of [401, 503]) {
+  test(`settings can recover a failed site list in place (${status})`, async ({ page }) => {
+    await serveApp(page, true);
+    let unavailable = true;
+    await page.route(
+      (url) => url.pathname === "/api/dashboard/sites",
+      (route) =>
+        unavailable
+          ? route.fulfill({ status, json: { error: "Unavailable" } })
+          : route.fulfill({ json: sites }),
+    );
+    await page.goto("/settings?section=sites");
+    await expect(page.getByText("Couldn’t load your sites")).toBeVisible();
+    unavailable = false;
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(page.getByText("Couldn’t load your sites")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "example.org", exact: true })).toBeVisible();
+  });
+}
+
+const bob = {
+  session: { id: "session-bob" },
+  user: { id: "bob", name: "Bob", email: "bob@example.org", emailVerified: true },
+};
+
+function pokeSessionRefetch(page: Page) {
+  return page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+}
+
+test("an account switch clears the previous owner without a reload", async ({ page }) => {
   await serveApp(page, true);
-  let unavailable = true;
+  let initialReads = 0;
+  page.on("response", (response) => {
+    if (response.url().includes("/api/auth/get-session")) initialReads++;
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Account menu for Site user" })).toBeVisible();
+  await expect(page.getByRole("link", { name: domain, exact: true }).first()).toBeVisible();
+  // The hook's own mount read must settle before the server identity changes.
+  await expect.poll(() => initialReads).toBeGreaterThanOrEqual(2);
+
+  await page.route("**/api/auth/get-session", (route) => route.fulfill({ json: bob }));
   await page.route(
     (url) => url.pathname === "/api/dashboard/sites",
     (route) =>
-      unavailable
-        ? route.fulfill({ status: 503, json: { error: "Unavailable" } })
-        : route.fulfill({ json: sites }),
+      route.fulfill({
+        json: { sites: ["bob.test"], details: [{ domain: "bob.test", timezone: "UTC" }] },
+      }),
   );
-  await page.goto("/settings?section=sites");
-  await expect(page.getByText("Couldn’t load your sites")).toBeVisible();
-  unavailable = false;
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByText("Couldn’t load your sites")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "example.org", exact: true })).toBeVisible();
+  // Navigation hits beforeLoad while the session atom still holds Alice's data.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings/);
+  await expect(page.getByRole("button", { name: "Account menu for Bob" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "bob.test", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: domain, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Account menu for Site user" })).toHaveCount(0);
 });
+
+test("a transient session refresh failure keeps the app usable", async ({ page }) => {
+  await serveApp(page, true);
+  let getSessionCalls = 0;
+  await page.unroute("**/api/auth/get-session");
+  await page.route("**/api/auth/get-session", (route) => {
+    getSessionCalls++;
+    if (getSessionCalls === 2) {
+      return route.fulfill({ status: 503, json: { error: "temporarily unavailable" } });
+    }
+    return route.fulfill({ json: owner });
+  });
+  const failed = page.waitForResponse(
+    (response) => response.url().includes("/api/auth/get-session") && response.status() === 503,
+  );
+  await page.goto("/");
+  await failed;
+  await expect(page.getByRole("button", { name: "Account menu for Site user" })).toBeVisible();
+  await expect(page.getByRole("link", { name: domain, exact: true }).first()).toBeVisible();
+});
+
+for (const status of [200, 401]) {
+  test(`a settled signed-out session redirects to sign-in (${status})`, async ({ page }) => {
+    await serveApp(page, true);
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Account menu for Site user" })).toBeVisible();
+    await page.route("**/api/auth/get-session", (route) => route.fulfill({ status, json: null }));
+    await pokeSessionRefetch(page);
+    await expect(page).toHaveURL(/\/sign-in/);
+  });
+}
 
 test("sign-in masks typed passwords and announces rejected credentials", async ({ page }) => {
   await serveApp(page, false);
@@ -155,7 +234,7 @@ test("signup, verification and password recovery show their next step", async ({
   ])
     await page.route("**/api/auth/" + path, (route) => route.fulfill({ json: { status: true } }));
   await page.goto("/sign-up");
-  await page.getByLabel("Name", { exact: false }).fill("Site owner");
+  await page.getByLabel("Name", { exact: false }).fill("Site user");
   await page.getByLabel("Email", { exact: false }).fill(owner.user.email);
   await page.locator('input[autocomplete="new-password"]').fill("fixture-password");
   await page.getByRole("button", { name: "Create account" }).click();
@@ -171,6 +250,26 @@ test("signup, verification and password recovery show their next step", async ({
   await page.locator('input[autocomplete="new-password"]').fill("new-fixture-password");
   await page.getByRole("button", { name: "Reset password" }).click();
   await expect(page.getByText("Password updated. Sign in with your new password.")).toBeVisible();
+});
+
+test("a forbidden account sees the terminal dashboard notice without owner advice", async ({
+  page,
+}) => {
+  await serveApp(page, true);
+  await page.route(
+    (url) => url.pathname === "/api/dashboard/sites",
+    (route) => route.fulfill({ status: 403, json: { error: "Forbidden" } }),
+  );
+  await page.goto("/");
+  await expect(page.getByText("This account can't access the dashboard")).toBeVisible();
+  await expect(
+    page.getByText("Verify your email or contact the person running this installation."),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  await expect(page.getByText(/owner|OWNER_ADMIN_EMAIL/i)).toHaveCount(0);
+  await page.goto("/dashboard?site=example.org");
+  await expect(page.getByText("This account can't access the dashboard")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tracking code" })).toHaveCount(0);
 });
 
 test("adding the first site leads to its tracking snippet", async ({ page }) => {
@@ -242,7 +341,7 @@ test("settings validates credentials and creates and revokes a key", async ({ pa
   await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
 });
 
-test("an owner can find a lower-ranked page, filter the dashboard and return", async ({ page }) => {
+test("a user can find a lower-ranked page, filter the dashboard and return", async ({ page }) => {
   await serveApp(page, true);
   const paths = Array.from({ length: 13 }, (_, i) => [`/guides/article-${i + 1}`, 40 - i, 60 - i]);
   await page.route(
@@ -278,7 +377,7 @@ test("an owner can find a lower-ranked page, filter the dashboard and return", a
   await expect(table.getByRole("row")).toHaveCount(11);
 });
 
-test("an owner can find Settings, save one site's timezone and keep another edit", async ({
+test("a user can find Settings, save one site's timezone and keep another edit", async ({
   page,
 }) => {
   await serveApp(page, true);
@@ -350,7 +449,7 @@ test("a disconnected realtime feed does not pass its last count off as live", as
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
 });
 
-test("an owner can use mobile navigation and return to the sites overview", async ({ page }) => {
+test("a user can use mobile navigation and return to the sites overview", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await serveApp(page, true);
   await page.goto("/");

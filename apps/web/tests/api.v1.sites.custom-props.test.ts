@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, seedSite, seedCustomProperty, seedApiKey } from "./helpers";
+import { migrate, seedSite, seedCustomProperty, seedApiKey, seedUser } from "./helpers";
 
 let sitesKey = "";
 
@@ -18,8 +18,9 @@ function request(path: string, method = "GET", fields?: Record<string, string>, 
 describe("Plausible custom properties API", () => {
   beforeAll(async () => {
     await migrate();
-    sitesKey = await seedApiKey("sites");
-    await seedSite("props.example");
+    const ownerId = await seedUser();
+    sitesKey = await seedApiKey("sites", ownerId);
+    await seedSite("props.example", { ownerId });
     await seedCustomProperty("props.example", "author");
     await seedCustomProperty("props.example", "title");
   });

@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { describe, it, expect, beforeAll } from "vite-plus/test";
-import { migrate, signUp, verifyLatest, PASSWORD } from "./helpers";
+import { migrate, signUp, userIdForEmail, verifyLatest, PASSWORD } from "./helpers";
 
 // The always-pass test secret accepts any token; "" exercises the missing-token path.
 const CAPTCHA = { "x-captcha-response": "test-token" };
@@ -108,26 +108,23 @@ describe("auth", () => {
     expect(ok.status).toBe(200);
   });
 
-  it("admin list-users: 403 for a normal user, 200 for the owner after verification", async () => {
-    // normal user
-    const email = `n-${crypto.randomUUID()}@t.dev`;
+  it("legacy admin endpoints are not registered, even for a legacy admin role", async () => {
+    const email = `legacy-${crypto.randomUUID()}@t.dev`;
     await signUp(email);
-    const v = await verifyLatest(email);
-    const cookies = v.headers.get("set-cookie") ?? "";
-    const r1 = await SELF.fetch("https://x/api/auth/admin/list-users", {
-      headers: { cookie: cookies },
+    const verification = await verifyLatest(email);
+    const cookie = verification.headers.get("set-cookie") ?? "";
+    const asLegacyUser = await SELF.fetch("https://x/api/auth/admin/list-users", {
+      headers: { cookie },
     });
-    expect(r1.status).toBe(403);
+    expect(asLegacyUser.status).toBe(404);
 
-    // owner (OWNER_ADMIN_EMAIL=owner@example.com) — verify first, then the
-    // admin plugin sees role=admin from the bootstrap hook.
-    const rv = await signUp("owner@example.com");
-    expect(rv.status).toBe(200);
-    const v2 = await verifyLatest("owner@example.com");
-    const r2 = await SELF.fetch("https://x/api/auth/admin/list-users", {
-      headers: { cookie: v2.headers.get("set-cookie") ?? "" },
+    await env.DB.prepare("UPDATE user SET role = 'admin' WHERE id = ?")
+      .bind(await userIdForEmail(email))
+      .run();
+    const asLegacyAdmin = await SELF.fetch("https://x/api/auth/admin/list-users", {
+      headers: { cookie },
     });
-    expect(r2.status).toBe(200);
+    expect(asLegacyAdmin.status).toBe(404);
   });
 
   it("delete-user: wrong password is refused; the right one deletes the account", async () => {

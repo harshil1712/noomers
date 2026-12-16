@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, verifiedSessionCookie } from "./helpers";
+import { migrate, seedApiKey, seedUser, userIdForEmail, verifiedSessionCookie } from "./helpers";
 import { hashApiKey } from "../worker/api-keys/repository";
 
 const BASE = "https://worker.test/api/dashboard/api-keys";
@@ -48,20 +48,27 @@ describe("/api/dashboard/api-keys", () => {
     expect((await SELF.fetch(`${BASE}/some-id`, { method: "DELETE" })).status).toBe(401);
   });
 
-  test("non-admin → 403 on all routes", async () => {
-    const other = await verifiedSessionCookie(`u-${crypto.randomUUID()}@t.dev`);
-    const as = (path: string, method: string, body?: unknown) =>
-      SELF.fetch(path, {
-        method,
-        headers: {
-          Cookie: other,
-          ...(body !== undefined ? { "content-type": "application/json" } : {}),
-        },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-    expect((await as(BASE, "GET")).status).toBe(403);
-    expect((await as(BASE, "POST", { name: "x", scope: "stats" })).status).toBe(403);
-    expect((await as(`${BASE}/some-id`, "DELETE")).status).toBe(403);
+  test("unverified or suspended users → 403 on all routes", async () => {
+    for (const mark of ["unverified", "banned"] as const) {
+      const email = `u-${mark}-${crypto.randomUUID()}@t.dev`;
+      const other = await verifiedSessionCookie(email);
+      const column = mark === "unverified" ? "email_verified = 0" : "banned = 1";
+      await env.DB.prepare(`UPDATE user SET ${column} WHERE id = ?`)
+        .bind(await userIdForEmail(email))
+        .run();
+      const as = (path: string, method: string, body?: unknown) =>
+        SELF.fetch(path, {
+          method,
+          headers: {
+            Cookie: other,
+            ...(body !== undefined ? { "content-type": "application/json" } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      expect((await as(BASE, "GET")).status).toBe(403);
+      expect((await as(BASE, "POST", { name: "x", scope: "stats" })).status).toBe(403);
+      expect((await as(`${BASE}/some-id`, "DELETE")).status).toBe(403);
+    }
   });
 
   test("validation → 400", async () => {
@@ -135,6 +142,16 @@ describe("API key authentication", () => {
     expect((await v1Sites(key)).status).toBe(401);
     expect((await statsQuery(key)).status).toBe(401);
     expect((await v1Sites("nmr_doesnotexist")).status).toBe(401);
+  });
+
+  test("a key whose creator is suspended → 401", async () => {
+    const creator = await seedUser();
+    const key = await seedApiKey("sites", creator);
+    expect((await v1Sites(key)).status).toBe(200);
+
+    await env.DB.prepare("UPDATE user SET banned = 1 WHERE id = ?").bind(creator).run();
+    expect((await v1Sites(key)).status).toBe(401);
+    expect((await statsQuery(key)).status).toBe(401);
   });
 
   test("last_used_at is recorded after a successful call", async () => {

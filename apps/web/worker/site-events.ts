@@ -1,11 +1,14 @@
 // eslint-disable-next-line import/no-unresolved
 import { DurableObject } from "cloudflare:workers";
+import { z } from "zod";
 import type { DurableEvent } from "./analytics/collect";
 
 const RETENTION_MS = 30 * 60 * 1000; // keep rows for the realtime window
 const WS_TICK_MS = 30_000;
 const WS_BROADCAST_MIN_MS = 2_000;
 const IDLE_REARM_MS = 15 * 60 * 1000;
+const WS_LEASE_MS = 5 * 60 * 1000;
+const socketLease = z.looseObject({ exp: z.number() });
 
 export interface RealtimeStats {
   currentVisitors: number;
@@ -83,11 +86,15 @@ export class SiteEvents extends DurableObject<Env> {
   async alarm(): Promise<void> {
     this.alarmPending = false;
     const now = Date.now();
-    this.ctx.storage.sql.exec("DELETE FROM events WHERE received_ms < ?", now - RETENTION_MS);
-
-    const hasRows =
-      this.ctx.storage.sql.exec("SELECT seq FROM events LIMIT 1").toArray().length > 0;
-    const hasSockets = this.ctx.getWebSockets().length > 0;
+    const hasSockets = this.unexpiredSockets(now).length > 0;
+    let hasRows = false;
+    try {
+      this.ctx.storage.sql.exec("DELETE FROM events WHERE received_ms < ?", now - RETENTION_MS);
+      hasRows = this.ctx.storage.sql.exec("SELECT seq FROM events LIMIT 1").toArray().length > 0;
+    } catch (error) {
+      // A late upgrade can arm a tick after purge() dropped the table.
+      if (!String(error).includes("no such table: events")) throw error;
+    }
     if (!hasRows && !hasSockets) return;
     await this.ctx.storage.setAlarm(now + (hasSockets ? WS_TICK_MS : IDLE_REARM_MS));
     this.alarmPending = true;
@@ -171,8 +178,9 @@ export class SiteEvents extends DurableObject<Env> {
     }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
+    pair[1].serializeAttachment({ exp: Date.now() + WS_LEASE_MS });
     pair[1].send(JSON.stringify(this.realtime()));
-    this.broadcastSoon();
+    await this.armSocketTick();
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -188,11 +196,36 @@ export class SiteEvents extends DurableObject<Env> {
     this.scheduleNextAlarmIfIdle().catch(() => {});
   }
 
+  private async armSocketTick(): Promise<void> {
+    const due = Date.now() + WS_TICK_MS;
+    const existing = await this.ctx.storage.getAlarm();
+    if (existing === null || existing > due) await this.ctx.storage.setAlarm(due);
+    this.alarmPending = true;
+  }
+
+  /** Close leased-out or legacy sockets before returning sockets that may receive data. */
+  private unexpiredSockets(now: number): WebSocket[] {
+    const live: WebSocket[] = [];
+    for (const socket of this.ctx.getWebSockets()) {
+      const lease = socketLease.safeParse(socket.deserializeAttachment());
+      if (!lease.success || lease.data.exp <= now) {
+        try {
+          socket.close(4001, "reauth");
+        } catch {
+          // already closing
+        }
+        continue;
+      }
+      live.push(socket);
+    }
+    return live;
+  }
+
   private broadcastSoon(): void {
     const now = Date.now();
     if (now - this.lastBroadcast < WS_BROADCAST_MIN_MS) return;
     this.lastBroadcast = now;
-    const sockets = this.ctx.getWebSockets();
+    const sockets = this.unexpiredSockets(now);
     if (sockets.length === 0) return;
     const snapshot = JSON.stringify(this.realtime());
     for (const socket of sockets) {
@@ -205,7 +238,7 @@ export class SiteEvents extends DurableObject<Env> {
   }
 
   private async scheduleNextAlarmIfIdle(): Promise<void> {
-    if (this.ctx.getWebSockets().length > 0 || this.alarmPending) return;
+    if (this.unexpiredSockets(Date.now()).length > 0 || this.alarmPending) return;
     const existing = await this.ctx.storage.getAlarm();
     if (existing !== null) return;
     // Nothing to do unless rows remain to prune later.
@@ -216,9 +249,6 @@ export class SiteEvents extends DurableObject<Env> {
   }
 
   async purge(): Promise<void> {
-    await this.ctx.storage.deleteAll();
-    await this.ctx.storage.deleteAlarm();
-    this.alarmPending = false;
     for (const socket of this.ctx.getWebSockets()) {
       try {
         socket.close(1000, "site purged");
@@ -226,5 +256,8 @@ export class SiteEvents extends DurableObject<Env> {
         // ignore
       }
     }
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.deleteAlarm();
+    this.alarmPending = false;
   }
 }

@@ -5,11 +5,15 @@ import { GoalsRepository, MAX_GOALS_PER_SITE } from "../repository";
 describe("GoalsRepository", () => {
   const all = vi.fn();
   const run = vi.fn();
-  const bind = vi.fn(() => ({ all, run }));
+  const first = vi.fn();
+  const bind = vi.fn(() => ({ all, run, first }));
   const prepare = vi.fn(() => ({ bind }));
-  const repository = new GoalsRepository({
-    prepare,
-  } as unknown as D1Database);
+  const repository = new GoalsRepository(
+    {
+      prepare,
+    } as unknown as D1Database,
+    "owner-1",
+  );
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -42,7 +46,7 @@ describe("GoalsRepository", () => {
         createdAt: "2026-08-02T00:00:00Z",
       },
     ]);
-    expect(bind).toHaveBeenCalledWith("example.com");
+    expect(bind).toHaveBeenCalledWith("example.com", "owner-1");
   });
 
   test("creates and deletes validated goals", async () => {
@@ -75,6 +79,7 @@ describe("GoalsRepository", () => {
 
   test("rejects goals above the per-site limit", async () => {
     run.mockResolvedValueOnce({ success: true, meta: { changes: 0 } });
+    first.mockResolvedValueOnce({ owned: 1 });
 
     await expect(
       repository.create({
@@ -85,5 +90,19 @@ describe("GoalsRepository", () => {
       }),
     ).rejects.toThrow(`at most ${MAX_GOALS_PER_SITE} goals`);
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  test("returns null when ownership is missing on create", async () => {
+    run.mockResolvedValueOnce({ success: true, meta: { changes: 0 } });
+    first.mockResolvedValueOnce(null);
+
+    await expect(
+      repository.create({
+        siteId: "example.com",
+        name: "Another conversion",
+        type: "event",
+        value: "Upgrade",
+      }),
+    ).resolves.toBeNull();
   });
 });

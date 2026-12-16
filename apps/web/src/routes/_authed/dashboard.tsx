@@ -25,7 +25,7 @@ import { themeColor, useIsDark } from "../../lib/use-is-dark";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
 import { AddSiteDialog } from "../../components/dashboard/add-site-dialog";
 import { TrackerSnippetBlock } from "../../components/dashboard/tracker-snippet-block";
-import { NotOwnerNotice } from "../../components/dashboard/not-owner-notice";
+import { AccountUnavailableNotice } from "../../components/dashboard/account-unavailable-notice";
 import {
   dashboardApi,
   type BreakdownCard,
@@ -144,28 +144,58 @@ function useRealtime(siteId: string) {
     if (!siteId) return;
     setStats(null);
     setStatus("connecting");
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}/realtime/${siteId}`);
-    ws.onopen = () => setStatus("live");
-    const disconnect = () => {
-      setStats(null);
-      setStatus("offline");
-    };
-    ws.onclose = disconnect;
-    ws.onerror = disconnect;
-    ws.onmessage = (event) => {
-      try {
-        setStats(JSON.parse(event.data as string) as RealtimeStats);
-      } catch {
-        // ignore malformed frames
-      }
-    };
-    return () => {
+    let cancelled = false;
+    let socket: WebSocket | null = null;
+
+    const detach = (ws: WebSocket) => {
       ws.onopen = null;
       ws.onclose = null;
       ws.onerror = null;
       ws.onmessage = null;
-      ws.close();
+    };
+    const connect = () => {
+      if (cancelled) return;
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${location.host}/realtime/${encodeURIComponent(siteId)}`);
+      socket = ws;
+      ws.onopen = () => {
+        if (!cancelled && socket === ws) setStatus("live");
+      };
+      ws.onclose = (event) => {
+        if (cancelled || socket !== ws) return;
+        detach(ws);
+        socket = null;
+        if (event.code === 4001) {
+          setStatus("connecting");
+          connect();
+          return;
+        }
+        setStats(null);
+        setStatus("offline");
+      };
+      ws.onerror = () => {
+        if (!cancelled && socket === ws) setStatus("offline");
+      };
+      ws.onmessage = (event) => {
+        if (cancelled || socket !== ws) return;
+        try {
+          setStats(JSON.parse(event.data as string) as RealtimeStats);
+        } catch {
+          // ignore malformed frames
+        }
+      };
+    };
+    connect();
+
+    return () => {
+      cancelled = true;
+      const current = socket;
+      socket = null;
+      if (current) {
+        detach(current);
+        current.close();
+      }
+      setStats(null);
     };
   }, [siteId]);
   return { stats, status };
@@ -230,6 +260,7 @@ function Dashboard() {
   const query: DashboardQuery = { site, interval, filters, nonce };
   const registered = sites?.includes(site);
   const realtime = useRealtime(registered ? site : "");
+  if (forbidden) return <AccountUnavailableNotice />;
   if (site && sites && !sitesError && !registered) {
     return (
       <Empty
@@ -350,9 +381,7 @@ function Dashboard() {
         />
       )}
 
-      {forbidden ? (
-        <NotOwnerNotice />
-      ) : sitesError ? (
+      {sitesError ? (
         <Surface className="rounded-xl p-8 text-center">
           <Text variant="heading3" as="h2">
             Couldn&apos;t load your sites

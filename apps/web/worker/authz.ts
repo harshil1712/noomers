@@ -1,9 +1,7 @@
 import { createAuth } from "./auth";
+import { isSuspended, type Suspension } from "./auth-fields";
 
-export type SessionUser = {
-  id: string;
-  role?: string | null;
-};
+export type SessionUser = { id: string; emailVerified: boolean } & Suspension;
 
 export type AuthzResult =
   | { ok: true; user: SessionUser }
@@ -11,6 +9,7 @@ export type AuthzResult =
 
 export async function getSessionUser(request: Request, env: Env): Promise<SessionUser | null> {
   const session = await createAuth(env).api.getSession({ headers: request.headers });
+  if (session?.session.impersonatedBy) return null;
   return session?.user ?? null;
 }
 
@@ -18,12 +17,8 @@ export function authorizeDashboard(user: SessionUser | null): AuthzResult {
   if (!user) {
     return { ok: false, status: 401, message: "Unauthorized" };
   }
-  if (user.role !== "admin") {
+  if (user.emailVerified !== true || isSuspended(user)) {
     return { ok: false, status: 403, message: "Forbidden" };
   }
   return { ok: true, user };
-}
-
-export function authorizeSite(user: SessionUser | null, _siteKey: string): AuthzResult {
-  return authorizeDashboard(user);
 }

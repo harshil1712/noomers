@@ -4,7 +4,7 @@ import { readCollectBody } from "../analytics/collect";
 export const MAX_BODY_BYTES = 4 * 1024;
 
 /**
- * Bounded, schema-validated JSON body for admin mutations: the 4 KiB
+ * Bounded, schema-validated JSON body for dashboard and API mutations: the 4 KiB
  * cap is the shared collection reader's (declared and streamed length).
  */
 export async function readJsonBody<Schema extends z.ZodType>(

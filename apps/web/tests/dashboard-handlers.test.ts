@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   cardBreakdown,
   goals,
@@ -9,10 +9,16 @@ import {
   timeseries,
 } from "../worker/routes/dashboard";
 import type { R2SQLAPI } from "../worker/analytics/r2-sql";
-import { migrate, seedGoal, seedSite } from "./helpers";
+import { migrate, seedGoal, seedSite, seedUser } from "./helpers";
+import type { SessionUser } from "../worker/authz";
 
 /** Stub analytics accessor — handlers take it as an injected seam. */
-const ADMIN = { id: "admin-1", role: "admin" };
+const USER: SessionUser = { id: "user-1", emailVerified: true };
+
+beforeAll(async () => {
+  await migrate();
+  await seedUser({ id: USER.id });
+});
 
 /** D1 stub resolving `sites.get(domain)` with site_key === domain. */
 function siteDbStub(record: unknown = "row") {
@@ -35,14 +41,11 @@ function siteDbStub(record: unknown = "row") {
   } as unknown as D1Database;
 }
 
-function ctx(
-  analytics: Partial<R2SQLAPI>,
-  opts: { db?: D1Database; user?: { id: string; role?: string | null } } = {},
-) {
+function ctx(analytics: Partial<R2SQLAPI>, opts: { db?: D1Database; user?: SessionUser } = {}) {
   return {
     env: { DB: opts.db ?? siteDbStub() } as unknown as Env,
     sessionAnalytics: () => analytics as R2SQLAPI,
-    user: opts.user ?? ADMIN,
+    user: opts.user ?? USER,
   };
 }
 
@@ -290,7 +293,7 @@ describe("dashboard handlers (ported loader tests)", () => {
   test("goals returns goals with conversions", async () => {
     await migrate();
     const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
-    const siteKey = await seedSite(domain);
+    const siteKey = await seedSite(domain, { ownerId: USER.id });
     await seedGoal(domain, { name: "signup", type: "event", value: "signup" });
     const getGoalBreakdown = vi.fn().mockResolvedValue({
       visitors: 10,
@@ -301,7 +304,7 @@ describe("dashboard handlers (ported loader tests)", () => {
       {
         env: { DB: (await import("cloudflare:test")).env.DB } as unknown as Env,
         sessionAnalytics: () => ({ getGoalBreakdown }) as unknown as R2SQLAPI,
-        user: ADMIN,
+        user: USER,
       },
       url(`goals?site=${domain}&interval=7d`),
     );
@@ -326,12 +329,12 @@ describe("dashboard handlers (ported loader tests)", () => {
   test("stats, timeseries and cards query Basin SQL by site_key when D1 is bound", async () => {
     await migrate();
     const domain = `k${crypto.randomUUID().slice(0, 8)}.dev`;
-    const siteKey = await seedSite(domain);
+    const siteKey = await seedSite(domain, { ownerId: USER.id });
     const env = { DB: (await import("cloudflare:test")).env.DB } as unknown as Env;
     const c = (analytics: Partial<R2SQLAPI>) => ({
       env,
       sessionAnalytics: () => analytics as R2SQLAPI,
-      user: ADMIN,
+      user: USER,
     });
     const getSessionMetrics = vi.fn().mockResolvedValue({
       views: 0,
@@ -368,7 +371,7 @@ describe("dashboard handlers (ported loader tests)", () => {
   test("mutateGoal create/delete round trip", async () => {
     await migrate();
     const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
-    await seedSite(domain);
+    await seedSite(domain, { ownerId: USER.id });
     const env = { DB: (await import("cloudflare:test")).env.DB } as unknown as Env;
     const form = new FormData();
     form.set("site", domain);
@@ -377,7 +380,7 @@ describe("dashboard handlers (ported loader tests)", () => {
     form.set("type", "event");
     form.set("value", "purchase");
     const res = await mutateGoal(
-      { env, sessionAnalytics: () => ({}) as unknown as R2SQLAPI, user: ADMIN },
+      { env, sessionAnalytics: () => ({}) as unknown as R2SQLAPI, user: USER },
       new Request("http://x/api/dashboard/goals", { method: "POST", body: form }),
     );
     expect(res.status).toBe(200);
@@ -388,7 +391,7 @@ describe("dashboard handlers (ported loader tests)", () => {
       {
         env,
         sessionAnalytics: () => ({ getGoalBreakdown }) as unknown as R2SQLAPI,
-        user: ADMIN,
+        user: USER,
       },
       url(`goals?site=${domain}&interval=7d`),
     );
@@ -494,10 +497,10 @@ describe("resolveSiteContext fail-closed", () => {
     expect(getSessionMetrics).not.toHaveBeenCalled();
   });
 
-  test("non-admin user → 403", async () => {
+  test("suspended user → 403", async () => {
     const getSessionMetrics = vi.fn();
     const res = await stats(
-      ctx({ getSessionMetrics }, { user: { id: "u-2", role: "viewer" } }),
+      ctx({ getSessionMetrics }, { user: { id: "u-2", emailVerified: true, banned: true } }),
       url("stats?site=x&interval=7d"),
     );
     expect(res.status).toBe(403);

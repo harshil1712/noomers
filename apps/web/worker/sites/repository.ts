@@ -119,7 +119,20 @@ function toSite(row: SiteRow): Site {
 export class SitesRepository {
   constructor(private database: D1Database) {}
 
-  async get(domain: string): Promise<Site | null> {
+  private owner(ownerId: string): string {
+    const owner = ownerId.trim();
+    if (!owner) throw new Error("ownerId is required.");
+    return owner;
+  }
+
+  async get(domain: string, ownerId: string): Promise<Site | null> {
+    let normalized: string;
+    try {
+      normalized = normalizeDomain(domain);
+    } catch {
+      return null;
+    }
+    const owner = this.owner(ownerId);
     const row = await this.database
       .prepare(
         `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration,
@@ -129,9 +142,9 @@ export class SitesRepository {
                             WHERE site_id = sites.domain ORDER BY property
                         )
                     ), '[]') AS custom_properties
-                 FROM sites WHERE domain = ?`,
+                 FROM sites WHERE domain = ? AND owner_id = ?`,
       )
-      .bind(normalizeDomain(domain))
+      .bind(normalized, owner)
       .first<SiteRow>();
     return row ? toSite(row) : null;
   }
@@ -168,7 +181,8 @@ export class SitesRepository {
     return { status: "active", siteKey: row.site_key };
   }
 
-  async list(input: { after?: string; before?: string; limit?: number } = {}) {
+  async list(input: { ownerId: string; after?: string; before?: string; limit?: number }) {
+    const owner = this.owner(input.ownerId);
     const limit = input.limit ?? 100;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
       throw new Error("limit must be between 1 and 100.");
@@ -188,12 +202,12 @@ export class SitesRepository {
                     )
                 ), '[]') AS custom_properties
              FROM sites
-             ${cursor ? `WHERE domain ${operator} ?` : ""}
+             WHERE owner_id = ?${cursor ? ` AND domain ${operator} ?` : ""}
              ORDER BY domain ${direction} LIMIT ?`,
     );
     const result = cursor
-      ? await statement.bind(cursor, limit + 1).all<SiteRow>()
-      : await statement.bind(limit + 1).all<SiteRow>();
+      ? await statement.bind(owner, cursor, limit + 1).all<SiteRow>()
+      : await statement.bind(owner, limit + 1).all<SiteRow>();
     const hasMore = result.results.length > limit;
     let rows = result.results.slice(0, limit);
     if (input.before) rows = rows.reverse();
@@ -217,9 +231,11 @@ export class SitesRepository {
 
   async create(input: {
     domain: string;
+    ownerId: string;
     timezone?: string;
     trackerScriptConfiguration?: Partial<TrackerScriptConfiguration>;
   }): Promise<Site> {
+    const owner = this.owner(input.ownerId);
     const site: Site = {
       domain: normalizeDomain(input.domain),
       siteKey: crypto.randomUUID(),
@@ -231,17 +247,11 @@ export class SitesRepository {
         input.trackerScriptConfiguration,
       ),
     };
-    const tombstone = await this.database
-      .prepare("SELECT domain FROM site_tombstones WHERE domain = ?")
-      .bind(site.domain)
-      .first();
-    if (tombstone) {
-      throw new Error("A deleted domain cannot be registered again.");
-    }
-    await this.database
+    const result = await this.database
       .prepare(
-        `INSERT INTO sites (domain, site_key, tracker_id, timezone, tracker_script_configuration)
-                 VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO sites (domain, site_key, tracker_id, timezone, tracker_script_configuration, owner_id)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                 WHERE NOT EXISTS (SELECT 1 FROM site_tombstones WHERE domain = ?1)`,
       )
       .bind(
         site.domain,
@@ -249,20 +259,35 @@ export class SitesRepository {
         site.trackerId,
         site.timezone,
         JSON.stringify(site.trackerScriptConfiguration),
+        owner,
       )
-      .run();
+      .run()
+      .catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          error.message.includes("UNIQUE constraint failed: sites.domain")
+        ) {
+          throw new Error("This domain is already registered.");
+        }
+        throw error;
+      });
+    if (result.meta.changes === 0) {
+      throw new Error("A deleted domain cannot be registered again.");
+    }
     return site;
   }
 
   async update(
     currentDomain: string,
+    ownerId: string,
     input: {
       domain?: string;
       timezone?: string;
       trackerScriptConfiguration?: Partial<TrackerScriptConfiguration>;
     },
   ): Promise<Site | null> {
-    const current = await this.get(currentDomain);
+    const owner = this.owner(ownerId);
+    const current = await this.get(currentDomain, owner);
     if (!current) return null;
     if (input.domain && normalizeDomain(input.domain) !== current.domain) {
       throw new Error("Changing a site's domain is not supported.");
@@ -278,42 +303,56 @@ export class SitesRepository {
         input.trackerScriptConfiguration,
       ),
     };
-    await this.database.batch([
-      this.database
-        .prepare(
-          `UPDATE sites SET domain = ?, timezone = ?,
-                     tracker_script_configuration = ?, updated_at = ?
-                     WHERE domain = ?`,
-        )
-        .bind(
-          next.domain,
-          next.timezone,
-          JSON.stringify(next.trackerScriptConfiguration),
-          new Date().toISOString(),
-          current.domain,
-        ),
-      this.database
-        .prepare("UPDATE goals SET site_id = ? WHERE site_id = ?")
-        .bind(next.domain, current.domain),
-    ]);
-    return next;
+    const result = await this.database
+      .prepare(
+        `UPDATE sites SET timezone = ?, tracker_script_configuration = ?, updated_at = ?
+                 WHERE domain = ? AND owner_id = ?`,
+      )
+      .bind(
+        next.timezone,
+        JSON.stringify(next.trackerScriptConfiguration),
+        new Date().toISOString(),
+        current.domain,
+        owner,
+      )
+      .run();
+    return Number(result.meta.changes || 0) > 0 ? next : null;
   }
 
-  async delete(domain: string): Promise<boolean> {
-    const normalized = normalizeDomain(domain);
+  /** Atomically tombstone and delete only an owned site. Returns the deleted site's key. */
+  async delete(domain: string, ownerId: string): Promise<string | null> {
+    let normalized: string;
+    try {
+      normalized = normalizeDomain(domain);
+    } catch {
+      return null;
+    }
+    const owner = this.owner(ownerId);
     const requestedAt = new Date().toISOString();
-    const results = await this.database.batch([
+    const results = await this.database.batch<{ site_key?: string }>([
       this.database
         .prepare(
           `INSERT OR IGNORE INTO site_tombstones (domain, site_key, deleted_at)
-                     SELECT domain, site_key, ? FROM sites WHERE domain = ?`,
+                     SELECT domain, site_key, ? FROM sites WHERE domain = ? AND owner_id = ?`,
         )
-        .bind(requestedAt, normalized),
-      this.database.prepare("DELETE FROM goals WHERE site_id = ?").bind(normalized),
-      this.database.prepare("DELETE FROM custom_properties WHERE site_id = ?").bind(normalized),
-      this.database.prepare("DELETE FROM sites WHERE domain = ?").bind(normalized),
+        .bind(requestedAt, normalized, owner),
+      this.database
+        .prepare(
+          `DELETE FROM goals WHERE site_id = ?1 AND EXISTS
+                     (SELECT 1 FROM sites WHERE domain = ?1 AND owner_id = ?2)`,
+        )
+        .bind(normalized, owner),
+      this.database
+        .prepare(
+          `DELETE FROM custom_properties WHERE site_id = ?1 AND EXISTS
+                     (SELECT 1 FROM sites WHERE domain = ?1 AND owner_id = ?2)`,
+        )
+        .bind(normalized, owner),
+      this.database
+        .prepare("DELETE FROM sites WHERE domain = ? AND owner_id = ? RETURNING site_key")
+        .bind(normalized, owner),
     ]);
-    return Number(results[3].meta.changes || 0) > 0;
+    return results[3].results[0]?.site_key ?? null;
   }
 }
 

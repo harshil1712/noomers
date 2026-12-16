@@ -268,7 +268,6 @@ export const Web = Cloudflare.Website.Vite(
         BETTER_AUTH_URL: Config.Redacted("BETTER_AUTH_URL").pipe(Config.withDefault(APP_URL)),
         GOOGLE_CLIENT_ID: Config.Redacted("GOOGLE_CLIENT_ID").pipe(Config.withDefault("")),
         GOOGLE_CLIENT_SECRET: Config.Redacted("GOOGLE_CLIENT_SECRET").pipe(Config.withDefault("")),
-        OWNER_ADMIN_EMAIL: Config.String("OWNER_ADMIN_EMAIL").pipe(Config.withDefault("")),
         SIGNUP_DISABLED: Config.String("SIGNUP_DISABLED").pipe(Config.withDefault("")),
         OAUTH_PROXY_URL: Config.String("OAUTH_PROXY_URL").pipe(Config.withDefault("")),
         OAUTH_PROXY_SECRET: Config.Redacted("OAUTH_PROXY_SECRET").pipe(Config.withDefault("")),

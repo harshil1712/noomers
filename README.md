@@ -11,7 +11,7 @@ _noomers is sponsored by [Modem, your dev-team's auto-triage PM](https://modem.d
 - **Host-checked collection** — events are only counted when the Origin and page host match the site's registered domain or a subdomain. A non-browser client can still fake those headers; use the server tracker with `SERVER_EVENTS_TOKEN` for events that must be trustworthy. Collection is rate-limited per IP+site.
 - **Realtime** — a per-site `SiteEvents` Durable Object buffers canonical events and serves live realtime aggregates over WebSocket.
 - **Full history** — events go straight to [Cloudflare Basin](https://developers.cloudflare.com/basin/) (Pipelines → R2 → Iceberg → Basin SQL), so there is no fixed retention limit.
-- **Dashboard** — a Better Auth–gated SPA at `app.<domain>` (single-owner; `OWNER_ADMIN_EMAIL`, or the first verified account if unset) with stats, timeseries, realtime, goals, and breakdown cards.
+- **Dashboard** — a Better Auth–gated SPA at `app.<domain>` for verified, unsuspended users, with owner-scoped stats, timeseries, realtime, goals, and breakdown cards.
 - **Plausible-compatible APIs** — a subset of Plausible's Sites and Stats APIs, plus a data-shape-compatible event model and importer — **not** full parity.
 
 ## Architecture
@@ -49,13 +49,14 @@ site visitor ──GET/POST /collect──▶ apps/web worker (Hono)
 | Secret                                           | Purpose                                                           |
 | ------------------------------------------------ | ----------------------------------------------------------------- |
 | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | Deploy (needs Account API Tokens: Edit)                           |
-| `OWNER_ADMIN_EMAIL`                              | Optional — first admin; if unset, first verified account is admin |
 | `R2_SQL_TABLE`                                   | Query table (`noomers.events`)                                    |
 | `R2_SQL_IMPORT_TABLE`                            | Optional imported-history table (see `scripts/plausible-import/`) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`      | Optional Google OAuth                                             |
-| `SIGNUP_DISABLED`                                | `true` closed, `false` open, empty = open until an admin exists   |
+| `SIGNUP_DISABLED`                                | `true` closed, `false` open; see default and recovery below       |
 | `CF_TRACKER_SCRIPT_NAME`                         | Optional custom tracker script path                               |
 | `SERVER_EVENTS_TOKEN`                            | Optional first-party server tracker token                         |
+
+Registration is controlled by the deployer. By default (`SIGNUP_DISABLED` unset), signup closes once any verified user, site or API key exists. This is best-effort first verification, not strict single-user enrollment: concurrent or pending registrants can finish verification, so limit access during setup. Existing sites or API keys prevent reopening. See [self-hosted recovery](docs/deploy.md#recover-a-self-hosted-login).
 
 `BETTER_AUTH_SECRET`, the Basin SQL/Catalog tokens, `CF_ACCOUNT_ID`, and `R2_SQL_BUCKET` are minted or derived by `alchemy.run.ts` — they are not hand-managed secrets.
 
@@ -69,7 +70,7 @@ After deploy, `tracker.js` is served from `https://app.<your-domain>/tracker.js`
 <script defer src="https://app.<your-domain>/tracker.js" data-site-id="example.com"></script>
 ```
 
-Server-side tracking (including trusted IPs via `SERVER_EVENTS_TOKEN`) is available through `@noomers/tracker`'s server entry.
+Server-side tracking is available through `@noomers/tracker`'s server entry. Leave `SERVER_EVENTS_TOKEN` unset on shared installations: it grants trusted ingestion for every site.
 
 `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.
 

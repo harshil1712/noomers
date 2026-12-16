@@ -21,6 +21,7 @@ describe("SitesRepository", () => {
   test("creates normalized sites with resolved tracker settings", async () => {
     const site = await repository.create({
       domain: " Example.COM ",
+      ownerId: "owner-1",
       timezone: "Europe/London",
       trackerScriptConfiguration: { outbound_links: true },
     });
@@ -38,6 +39,7 @@ describe("SitesRepository", () => {
       site.trackerId,
       "Europe/London",
       JSON.stringify(site.trackerScriptConfiguration),
+      "owner-1",
     );
     const response = siteResponse(site);
     expect(response).toMatchObject({
@@ -61,8 +63,8 @@ describe("SitesRepository", () => {
       custom_properties: '["author","title"]',
     });
 
-    const site = await repository.get("EXAMPLE.COM");
-    expect(bind).toHaveBeenCalledWith("example.com");
+    const site = await repository.get("EXAMPLE.COM", "owner-1");
+    expect(bind).toHaveBeenCalledWith("example.com", "owner-1");
     expect(site?.siteKey).toBe("key-1");
     expect(site?.trackerScriptConfiguration).toMatchObject({
       form_submissions: true,
@@ -81,7 +83,7 @@ describe("SitesRepository", () => {
       custom_properties: "[]",
     });
 
-    await expect(repository.get("example.com")).rejects.toThrow("missing site_key");
+    await expect(repository.get("example.com", "owner-1")).rejects.toThrow("missing site_key");
   });
 
   test("reports active collection status with its site_key", async () => {
@@ -126,7 +128,7 @@ describe("SitesRepository", () => {
       })),
     });
 
-    const page = await repository.list({ limit: 2 });
+    const page = await repository.list({ ownerId: "owner-1", limit: 2 });
     expect(page.sites.map((site) => site.domain)).toEqual(["a.com", "b.com"]);
     expect(page.sites[0].siteKey).toBe("key-a.com");
     expect(page.after).toBe("b.com");
@@ -134,15 +136,16 @@ describe("SitesRepository", () => {
   });
 
   test("rejects invalid domains, timezones, and tracker options", async () => {
-    await expect(repository.create({ domain: "https://example.com" })).rejects.toThrow(
-      "valid domain",
-    );
     await expect(
-      repository.create({ domain: "example.com", timezone: "Moon/Base" }),
+      repository.create({ domain: "https://example.com", ownerId: "owner-1" }),
+    ).rejects.toThrow("valid domain");
+    await expect(
+      repository.create({ domain: "example.com", ownerId: "owner-1", timezone: "Moon/Base" }),
     ).rejects.toThrow("IANA timezone");
     await expect(
       repository.create({
         domain: "example.com",
+        ownerId: "owner-1",
         trackerScriptConfiguration: { outbound_links: "yes" as never },
       }),
     ).rejects.toThrow("must be a boolean");
@@ -159,7 +162,7 @@ describe("SitesRepository", () => {
     });
 
     await expect(
-      repository.update("example.com", {
+      repository.update("example.com", "owner-1", {
         domain: "renamed.example.com",
       }),
     ).rejects.toThrow("not supported");
@@ -180,7 +183,7 @@ describe("SitesRepository", () => {
     };
     first.mockResolvedValue(existing);
 
-    const site = await repository.update("example.com", {
+    const site = await repository.update("example.com", "owner-1", {
       trackerScriptConfiguration: { file_downloads: true },
     });
 
@@ -189,11 +192,11 @@ describe("SitesRepository", () => {
     expect(site?.trackerScriptConfiguration.outbound_links).toBe(true);
     expect(site?.trackerScriptConfiguration.file_downloads).toBe(true);
     expect(bind).toHaveBeenCalledWith(
-      "example.com",
       "Europe/Berlin",
       expect.stringContaining('"outbound_links":true'),
       expect.any(String),
       "example.com",
+      "owner-1",
     );
   });
 
@@ -206,49 +209,75 @@ describe("SitesRepository", () => {
       tracker_script_configuration: "{}",
       custom_properties: "[]",
     });
-    const site = await repository.update("example.com", {});
+    const site = await repository.update("example.com", "owner-1", {});
     expect(site?.siteKey).toBe("key-1");
     expect(site?.timezone).toBe("Etc/UTC");
     expect(bind).toHaveBeenCalledWith(
-      "example.com",
       "Etc/UTC",
       expect.any(String),
       expect.any(String),
       "example.com",
+      "owner-1",
     );
   });
 
   test("prevents deleted domains from being registered again", async () => {
-    first.mockResolvedValue({ domain: "example.com" });
+    run.mockResolvedValueOnce({ meta: { changes: 0 } });
 
-    await expect(repository.create({ domain: "example.com" })).rejects.toThrow(
+    await expect(repository.create({ domain: "example.com", ownerId: "owner-1" })).rejects.toThrow(
       "cannot be registered again",
     );
-    expect(run).not.toHaveBeenCalled();
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 
-  test("atomically tombstones, removes configuration, and creates a deletion job", async () => {
-    const batch = vi
-      .fn()
-      .mockResolvedValue([
-        { meta: { changes: 1 } },
-        { meta: { changes: 1 } },
-        { meta: { changes: 1 } },
-        { meta: { changes: 1 } },
-        { meta: { changes: 1 } },
-      ]);
+  test("sanitizes the duplicate-domain insert error", async () => {
+    run.mockRejectedValueOnce(new Error("UNIQUE constraint failed: sites.domain"));
+
+    await expect(repository.create({ domain: "example.com", ownerId: "owner-1" })).rejects.toThrow(
+      "This domain is already registered.",
+    );
+  });
+
+  test("atomically tombstones and removes only owned configuration, returning the site key", async () => {
+    const batch = vi.fn().mockResolvedValue([
+      { meta: { changes: 1 }, results: [] },
+      { meta: { changes: 1 }, results: [] },
+      { meta: { changes: 1 }, results: [] },
+      { meta: { changes: 1 }, results: [{ site_key: "key-1" }] },
+    ]);
     const deletionRepository = new SitesRepository({
       prepare,
       batch,
     } as unknown as D1Database);
 
-    await expect(deletionRepository.delete("example.com")).resolves.toBe(true);
+    await expect(deletionRepository.delete("example.com", "owner-1")).resolves.toBe("key-1");
     expect(batch).toHaveBeenCalledOnce();
     expect(prepare).toHaveBeenCalledWith(
       expect.stringContaining(
         "INSERT OR IGNORE INTO site_tombstones (domain, site_key, deleted_at)",
       ),
     );
-    expect(prepare).toHaveBeenCalledWith("DELETE FROM custom_properties WHERE site_id = ?");
+    expect(prepare).toHaveBeenCalledWith(
+      expect.stringContaining("DELETE FROM custom_properties WHERE site_id = ?1 AND EXISTS"),
+    );
+    expect(prepare).toHaveBeenCalledWith(
+      "DELETE FROM sites WHERE domain = ? AND owner_id = ? RETURNING site_key",
+    );
+  });
+
+  test("invalid domains return null for owned lookups and deletes without hitting D1", async () => {
+    await expect(repository.get("https://example.com", "owner-1")).resolves.toBeNull();
+    await expect(repository.delete("https://example.com", "owner-1")).resolves.toBeNull();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  test("blank owners are rejected before create, read, list, update, or delete", async () => {
+    await expect(repository.create({ domain: "example.com", ownerId: " " })).rejects.toThrow(
+      "ownerId is required",
+    );
+    await expect(repository.get("example.com", " ")).rejects.toThrow("ownerId is required");
+    await expect(repository.list({ ownerId: " " })).rejects.toThrow("ownerId is required");
+    await expect(repository.update("example.com", " ", {})).rejects.toThrow("ownerId is required");
+    await expect(repository.delete("example.com", " ")).rejects.toThrow("ownerId is required");
   });
 });

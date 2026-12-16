@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vitest";
-import { migrate, seedSite, verifiedSessionCookie } from "./helpers";
+import { migrate, seedSite, userIdForEmail, verifiedSessionCookie } from "./helpers";
 
 const BASE = "https://worker.test/api/dashboard/sites";
 let cookie = "";
@@ -33,21 +33,39 @@ describe("/api/dashboard/sites mutations", () => {
     expect(res.status).toBe(401);
   });
 
-  test("non-admin → 403", async () => {
-    const other = await verifiedSessionCookie(`u-${crypto.randomUUID()}@t.dev`);
-    const res = await SELF.fetch(BASE, {
-      method: "POST",
-      headers: { Cookie: other, "content-type": "application/json" },
-      body: "{}",
-    });
-    expect(res.status).toBe(403);
+  test("unverified or suspended users → 403", async () => {
+    for (const mark of ["unverified", "banned"] as const) {
+      const email = `u-${mark}-${crypto.randomUUID()}@t.dev`;
+      const other = await verifiedSessionCookie(email);
+      const column = mark === "unverified" ? "email_verified = 0" : "banned = 1";
+      await env.DB.prepare(`UPDATE user SET ${column} WHERE id = ?`)
+        .bind(await userIdForEmail(email))
+        .run();
+      const res = await SELF.fetch(BASE, {
+        method: "POST",
+        headers: { Cookie: other, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(res.status).toBe(403);
+    }
   });
 
   test("create → 201 and listed", async () => {
     const domain = `c${crypto.randomUUID().slice(0, 8)}.dev`;
     const res = await req(BASE, "POST", { domain, timezone: "Europe/Berlin" });
     expect(res.status).toBe(201);
-    expect(await res.json()).toMatchObject({ domain, timezone: "Europe/Berlin" });
+    const json = await res.json<Record<string, unknown>>();
+    expect(json).toMatchObject({ domain, timezone: "Europe/Berlin" });
+    expect(json).not.toHaveProperty("owner_id");
+    expect(json).not.toHaveProperty("ownerId");
+
+    const owner = await env.DB.prepare("SELECT id FROM user WHERE email = ?")
+      .bind("owner@example.com")
+      .first<{ id: string }>();
+    const row = await env.DB.prepare("SELECT owner_id FROM sites WHERE domain = ?")
+      .bind(domain)
+      .first<{ owner_id: string | null }>();
+    expect(row?.owner_id).toBe(owner?.id);
 
     const list = await req(BASE, "GET");
     const body = await list.json<{ sites: string[]; details: { domain: string }[] }>();
@@ -55,9 +73,11 @@ describe("/api/dashboard/sites mutations", () => {
     expect(body.details.map((d) => d.domain)).toContain(domain);
   });
 
-  test("create with unknown key → 400", async () => {
-    const res = await req(BASE, "POST", { domain: "x.dev", nope: true });
-    expect(res.status).toBe(400);
+  test("create with unknown or owner key → 400", async () => {
+    expect((await req(BASE, "POST", { domain: "x.dev", nope: true })).status).toBe(400);
+    expect(
+      (await req(BASE, "POST", { domain: "x.dev", owner_id: crypto.randomUUID() })).status,
+    ).toBe(400);
   });
 
   test("create with invalid domain/timezone → 400", async () => {
@@ -70,7 +90,9 @@ describe("/api/dashboard/sites mutations", () => {
   test("create duplicate / tombstoned → 400", async () => {
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain);
-    expect((await req(BASE, "POST", { domain })).status).toBe(400);
+    const duplicate = await req(BASE, "POST", { domain });
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.json()).toEqual({ error: "This domain is already registered." });
   });
 
   test("oversized body → 413", async () => {

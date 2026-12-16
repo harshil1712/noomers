@@ -1,6 +1,7 @@
 import { and, desc, eq, isNull, lte, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { apiKeys } from "../../schema/api-keys";
+import { user } from "../../src/auth-schema";
 
 export type ApiKeyScope = "stats" | "sites";
 
@@ -59,32 +60,46 @@ export class ApiKeysRepository {
     return { key, apiKey: toRecord(row) };
   }
 
-  async list(): Promise<ApiKeyRecord[]> {
-    const rows = await this.db.select().from(apiKeys).orderBy(desc(apiKeys.createdAt));
+  async list(ownerId: string): Promise<ApiKeyRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(apiKeys)
+      .where(eq(apiKeys.createdBy, ownerId))
+      .orderBy(desc(apiKeys.createdAt));
     return rows.map(toRecord);
   }
 
   /** Idempotent: already-revoked keys keep their original revoked_at. */
-  async revoke(id: string, now = Date.now()): Promise<boolean> {
+  async revoke(id: string, ownerId: string, now = Date.now()): Promise<boolean> {
     const existing = await this.db
       .select({ id: apiKeys.id })
       .from(apiKeys)
-      .where(eq(apiKeys.id, id))
+      .where(and(eq(apiKeys.id, id), eq(apiKeys.createdBy, ownerId)))
       .get();
     if (!existing) return false;
     await this.db
       .update(apiKeys)
       .set({ revokedAt: now })
-      .where(and(eq(apiKeys.id, id), isNull(apiKeys.revokedAt)));
+      .where(and(eq(apiKeys.id, id), eq(apiKeys.createdBy, ownerId), isNull(apiKeys.revokedAt)));
     return true;
   }
 
-  async findActiveByHash(hash: string): Promise<{ id: string; scope: ApiKeyScope } | null> {
+  async findActiveByHash(
+    hash: string,
+  ): Promise<{ id: string; scope: ApiKeyScope; ownerId: string } | null> {
     return (
       (await this.db
-        .select({ id: apiKeys.id, scope: apiKeys.scope })
+        .select({ id: apiKeys.id, scope: apiKeys.scope, ownerId: apiKeys.createdBy })
         .from(apiKeys)
-        .where(and(eq(apiKeys.keyHash, hash), isNull(apiKeys.revokedAt)))
+        .innerJoin(user, eq(apiKeys.createdBy, user.id))
+        .where(
+          and(
+            eq(apiKeys.keyHash, hash),
+            isNull(apiKeys.revokedAt),
+            eq(user.emailVerified, true),
+            or(isNull(user.banned), eq(user.banned, false), lte(user.banExpires, new Date())),
+          ),
+        )
         .get()) ?? null
     );
   }

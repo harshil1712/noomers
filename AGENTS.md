@@ -6,14 +6,14 @@ Guidance for coding agents working in this repository.
 
 noomers is a pnpm monorepo for self-hosted, privacy-first web analytics on Cloudflare, built on the fastflare template: a Vite/TanStack Router/Kumo SPA + Hono API worker, a static Astro marketing site, a shared brand package, a browser/server tracker package, and one Alchemy stack.
 
-| Path                | Purpose                                                                                                                                                                                                                                                                                  |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`          | app.noomers.com — SPA + Hono worker in `worker/`, D1 via repositories, Better Auth (email verification + Turnstile + admin plugin), the SiteEvents Durable Object, the Basin Pipeline binding, D1 migrations, Plausible-compatible APIs, tracker-script routes, and the admin dashboard. |
-| `apps/site`         | noomers.com apex — Astro static marketing site + blog.                                                                                                                                                                                                                                   |
-| `packages/brand`    | noomers identity: wordmark logo, Kumo default theme (no custom colors/fonts).                                                                                                                                                                                                            |
-| `packages/tracker`  | Browser loader (`tracker.js`), ESM browser package, and server-side tracking package.                                                                                                                                                                                                    |
-| `alchemy.run.ts`    | All infrastructure (Alchemy IaC). No resource is created any other way.                                                                                                                                                                                                                  |
-| `project.config.ts` | Single source for names/domains.                                                                                                                                                                                                                                                         |
+| Path                | Purpose                                                                                                                                                                                                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`          | app.noomers.com — SPA + Hono worker in `worker/`, D1 via repositories, Better Auth (email verification + Turnstile), the SiteEvents Durable Object, the Basin Pipeline binding, D1 migrations, Plausible-compatible APIs, tracker-script routes, and the owner-scoped dashboard. |
+| `apps/site`         | noomers.com apex — Astro static marketing site + blog.                                                                                                                                                                                                                           |
+| `packages/brand`    | noomers identity: wordmark logo, Kumo default theme (no custom colors/fonts).                                                                                                                                                                                                    |
+| `packages/tracker`  | Browser loader (`tracker.js`), ESM browser package, and server-side tracking package.                                                                                                                                                                                            |
+| `alchemy.run.ts`    | All infrastructure (Alchemy IaC). No resource is created any other way.                                                                                                                                                                                                          |
+| `project.config.ts` | Single source for names/domains.                                                                                                                                                                                                                                                 |
 
 Key references: `README.md` for user-facing behavior, `docs/deploy.md` for CI deploy.
 
@@ -56,7 +56,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - `worker/analytics/` — collect, Stats API (`/api/v1/query`), Basin SQL (`r2-sql.ts`), bot filtering.
 - `worker/sites/`, `goals/`, `custom-properties/` — D1 repositories (**raw SQL**, documented exception to the Drizzle rule, same as Basin SQL).
 - `worker/routes/` — Hono handlers: health/readiness, collect, `/api/v1/sites*`, `/api/v1/query`, tracker scripts, favicon/cache, `/api/dashboard/*`, realtime.
-- `worker/realtime.ts` — `/realtime/:siteId` WebSocket; requires a Better Auth session with `role === "admin"`.
+- `worker/realtime.ts` — `/realtime/:siteId` WebSocket; requires a verified, unsuspended Better Auth session and direct site ownership.
 - `worker/site-events.ts` — per-site DO: keeps canonical events for the realtime window, serves realtime aggregates.
 - `apps/web/migrations/` — ordered D1 migrations; `0001_init`/`0002_auth` are the baseline.
 
@@ -73,8 +73,8 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 
 ### Dashboard and auth
 
-- Better Auth owns all auth: email+password with mandatory verification, Google OAuth (optional), Turnstile on sign-up/sign-in/reset, `SIGNUP_DISABLED` support (`true` closed, `false` open, empty closes once an admin exists).
-- The dashboard is single-owner self-hosted: every dashboard surface (`/api/dashboard/*` and `/realtime/:siteId`) requires a session user with `role === "admin"`; `OWNER_ADMIN_EMAIL` bootstraps the admin — if unset, the first verified account to get a session becomes admin. Non-admin signed-in users get 403.
+- Better Auth owns all auth: email+password with mandatory verification, Google OAuth (optional), Turnstile on sign-up/sign-in/reset, `SIGNUP_DISABLED` support (`true` closed, `false` open, empty closes once any verified user, site or API key exists).
+- Dashboard surfaces (`/api/dashboard/*` and `/realtime/:siteId`) require a verified, unsuspended session and enforce direct ownership of sites and API keys. Unverified or suspended signed-in users get 403; there is no application admin role or bootstrap.
 - Plausible APIs authenticate with dashboard-managed API keys (Settings → API keys); `SERVER_EVENTS_TOKEN` gates the server-tracker trust path.
 
 ## Non-negotiable invariants
@@ -176,7 +176,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - **Alchemy v2** (Effect style) owns all infra — no wrangler config files for deploy, no Terraform.
 - **Kumo UI** (`@cloudflare/kumo`) + Phosphor icons + Tailwind 4. No other component library; `cn()` comes from `@cloudflare/kumo`.
 - **Charts:** Kumo `TimeseriesChart` + consumer-installed `echarts` (no recharts).
-- **Better Auth** for all auth; admin plugin + `OWNER_ADMIN_EMAIL`/first-user fallback gates the dashboard.
+- **Better Auth** for all auth; verified, unsuspended sessions gate owner-scoped dashboard access. There is no application admin role.
 - **No `vi.mock`** — the anti-slop plugin forbids module mocking; tests use real seams.
 - **Single API prefix.** All public APIs live under `/api/v1` (Stats query at `/api/v1/query`), deliberately diverging from Plausible's `/api/v2/query`.
 - **No generic agent API/MCP.** `/api/v1/*` belongs to the Plausible Sites API. An agent surface may come later as a deliberate project, not the template's flow.
