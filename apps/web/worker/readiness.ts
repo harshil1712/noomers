@@ -1,5 +1,3 @@
-import { SitesRepository } from "./sites/repository";
-
 function logCheckFailure(check: string, message: string) {
   console.error(JSON.stringify({ level: "error", check, message }));
 }
@@ -8,7 +6,7 @@ export async function handleReadiness(env: Env): Promise<Response> {
   const checks: Record<string, { ok: boolean }> = {};
 
   try {
-    await new SitesRepository(env.DB).list();
+    await env.DB.prepare("SELECT 1 FROM sites WHERE owner_id IS NOT NULL LIMIT 1").first();
     checks.d1 = { ok: true };
   } catch (e) {
     checks.d1 = { ok: false };

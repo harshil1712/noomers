@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, seedSite, seedGoal, seedApiKey } from "./helpers";
+import { migrate, seedSite, seedGoal, seedApiKey, seedUser } from "./helpers";
 
 let sitesKey = "";
 
@@ -19,8 +19,9 @@ function request(path: string, method = "GET", body?: unknown) {
 describe("Plausible Sites goals API", () => {
   beforeAll(async () => {
     await migrate();
-    sitesKey = await seedApiKey("sites");
-    await seedSite("goals.example");
+    const ownerId = await seedUser();
+    sitesKey = await seedApiKey("sites", ownerId);
+    await seedSite("goals.example", { ownerId });
     await seedGoal("goals.example", {
       id: "goal-1",
       name: "Signup",

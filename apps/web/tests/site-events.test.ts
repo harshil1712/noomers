@@ -1,7 +1,7 @@
 /* eslint-disable import/no-unresolved */
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, runInDurableObject, runDurableObjectAlarm } from "cloudflare:test";
-import { describe, it, expect } from "vite-plus/test";
+import { describe, it, expect, vi } from "vite-plus/test";
 import type { SiteEvents } from "../worker/site-events";
 
 const ns = env.SITE_EVENTS as unknown as DurableObjectNamespace<SiteEvents>;
@@ -169,8 +169,9 @@ describe("realtime route guard", () => {
     const { SELF } = await import("cloudflare:test");
     const { migrate, seedSite, verifiedSessionCookie } = await import("./helpers");
     await migrate();
-    await seedSite("mysite");
     const cookie = await verifiedSessionCookie("owner@example.com");
+    const { userIdForEmail } = await import("./helpers");
+    await seedSite("mysite", { ownerId: await userIdForEmail("owner@example.com") });
     const res = await SELF.fetch(rtUrl, {
       headers: {
         Cookie: cookie,
@@ -188,12 +189,13 @@ describe("realtime route guard", () => {
     const { SELF } = await import("cloudflare:test");
     const { migrate, seedSite, verifiedSessionCookie } = await import("./helpers");
     await migrate();
+    const cookie = await verifiedSessionCookie("owner@example.com");
+    const { userIdForEmail } = await import("./helpers");
     const domain = `rt-${crypto.randomUUID()}.test`;
-    const siteKey = await seedSite(domain);
+    const siteKey = await seedSite(domain, { ownerId: await userIdForEmail("owner@example.com") });
     // The event lives only in the site_key-addressed DO; a domain-addressed
     // DO would report an empty snapshot.
     await ns.get(ns.idFromName(siteKey)).record(event({ site_id: siteKey }));
-    const cookie = await verifiedSessionCookie("owner@example.com");
     const res = await SELF.fetch(`https://worker.test/realtime/${domain}`, {
       headers: {
         Cookie: cookie,
@@ -219,17 +221,69 @@ describe("realtime route guard", () => {
     expect(JSON.parse(snapshot).pageviews30m).toBe(1);
   });
 
+  it("returns 404 rather than a socket for a foreign or NULL-owner site", async () => {
+    const { SELF } = await import("cloudflare:test");
+    const {
+      migrate,
+      seedSite,
+      signUp,
+      signIn,
+      verifyLatest,
+      userIdForEmail,
+      verifiedSessionCookie,
+    } = await import("./helpers");
+    await migrate();
+    const ownerCookie = await verifiedSessionCookie("owner@example.com");
+    const ownerId = await userIdForEmail("owner@example.com");
+    const domain = `foreign-${crypto.randomUUID()}.test`;
+    await seedSite(domain, { ownerId });
+
+    const bobEmail = `bob-${crypto.randomUUID()}@t.dev`;
+    await signUp(bobEmail);
+    await verifyLatest(bobEmail);
+    const bobId = await userIdForEmail(bobEmail);
+    await env.DB.prepare("UPDATE user SET role = 'admin' WHERE id = ?").bind(bobId).run();
+    const bobSignIn = await signIn(bobEmail);
+    const bobCookie = bobSignIn.headers.get("set-cookie") ?? "";
+
+    const foreign = await SELF.fetch(`https://worker.test/realtime/${domain}`, {
+      headers: { Cookie: bobCookie, Upgrade: "websocket", Origin: "https://worker.test" },
+    });
+    expect(foreign.status).toBe(404);
+
+    const orphanDomain = `orphan-${crypto.randomUUID()}.test`;
+    await seedSite(orphanDomain);
+    const orphan = await SELF.fetch(`https://worker.test/realtime/${orphanDomain}`, {
+      headers: { Cookie: ownerCookie, Upgrade: "websocket", Origin: "https://worker.test" },
+    });
+    expect(orphan.status).toBe(404);
+  });
+
+  it("returns 404 for malformed percent encoding and invalid domains", async () => {
+    const { SELF } = await import("cloudflare:test");
+    const { migrate, verifiedSessionCookie } = await import("./helpers");
+    await migrate();
+    const cookie = await verifiedSessionCookie("owner@example.com");
+    for (const path of ["%E0%A4%A", "https%3A%2F%2Fevil.example"]) {
+      const response = await SELF.fetch(`https://worker.test/realtime/${path}`, {
+        headers: { Cookie: cookie, Upgrade: "websocket", Origin: "https://worker.test" },
+      });
+      expect(response.status, path).toBe(404);
+    }
+  });
+
   it("deleteSite purges the Durable Object keyed by site_key", async () => {
-    const { migrate, seedSite } = await import("./helpers");
+    const { migrate, seedSite, seedUser } = await import("./helpers");
     const { deleteSite } = await import("../worker/sites/service");
     await migrate();
+    const ownerId = await seedUser();
     const domain = `del-${crypto.randomUUID()}.test`;
-    const siteKey = await seedSite(domain);
+    const siteKey = await seedSite(domain, { ownerId });
     const siteStub = ns.get(ns.idFromName(siteKey));
     await siteStub.record(event({ site_id: siteKey }));
     expect((await siteStub.realtime()).pageviews30m).toBe(1);
 
-    const result = await deleteSite(env as unknown as Env, domain);
+    const result = await deleteSite(env as unknown as Env, domain, ownerId);
     expect(result.deleted).toBe(true);
     // purge() wipes DO storage wholesale — realtime() either returns zeros or
     // throws on the now-missing events table; both prove erasure.
@@ -240,5 +294,102 @@ describe("realtime route guard", () => {
       pageviews = 0;
     }
     expect(pageviews).toBe(0);
+  });
+});
+
+describe("realtime socket leases", () => {
+  function upgradeRequest() {
+    return new Request("https://durable-object/realtime", {
+      headers: { Upgrade: "websocket" },
+    });
+  }
+
+  it("brings an idle alarm forward on upgrade even when the site has no rows", async () => {
+    const s = stub();
+    const result = await run(s, async (instance) => {
+      const idleDue = Date.now() + 15 * 60_000;
+      await instance.ctx.storage.setAlarm(idleDue);
+      const response = await instance.fetch(upgradeRequest());
+      expect(response.status).toBe(101);
+      return { idleDue, alarm: await instance.ctx.storage.getAlarm() };
+    });
+    expect(result.alarm).not.toBeNull();
+    expect(result.alarm!).toBeLessThan(result.idleDue);
+    expect(result.alarm!).toBeLessThanOrEqual(Date.now() + 31_000);
+  });
+
+  it.each([
+    { trigger: "alarm", attachment: () => ({ exp: Date.now() - 1 }) },
+    { trigger: "alarm", attachment: () => null },
+    { trigger: "record", attachment: () => ({ exp: Date.now() - 1 }) },
+    { trigger: "record", attachment: () => null },
+  ])(
+    "closes a socket with lease $attachment via $trigger with 4001 and never broadcasts to it",
+    async ({ trigger, attachment }) => {
+      const s = stub();
+      await s.record(event());
+      const response = await s.fetch(upgradeRequest());
+      expect(response.status).toBe(101);
+      const ws = response.webSocket!;
+      ws.accept();
+      const snapshot = new Promise<string>((resolve) => {
+        ws.addEventListener("message", (event) => resolve(String(event.data)), { once: true });
+      });
+      await snapshot;
+      let messages = 0;
+      ws.addEventListener("message", () => {
+        messages++;
+      });
+      const closed = new Promise<number>((resolve) => {
+        ws.addEventListener("close", (event) => resolve(event.code), { once: true });
+      });
+
+      await run(s, (instance) => {
+        const socket = instance.ctx.getWebSockets()[0];
+        expect(socket).toBeTruthy();
+        socket.serializeAttachment(attachment());
+        // Bypass the ordinary two-second throttle so the trigger must actively
+        // exclude the expired socket rather than merely skipping a broadcast.
+        Reflect.set(instance, "lastBroadcast", 0);
+      });
+      if (trigger === "alarm") {
+        await expect(runDurableObjectAlarm(s)).resolves.toBe(true);
+      } else {
+        await s.record(event());
+      }
+
+      expect(await closed).toBe(4001);
+      expect(messages).toBe(0);
+    },
+  );
+
+  it("purge closes sockets with 1000 even when deleteAll fails", async () => {
+    const s = stub();
+    await s.record(event());
+    const response = await s.fetch(upgradeRequest());
+    expect(response.status).toBe(101);
+    const ws = response.webSocket!;
+    ws.accept();
+    const snapshot = new Promise<string>((resolve) => {
+      ws.addEventListener("message", (event) => resolve(String(event.data)), { once: true });
+    });
+    await snapshot;
+    const closed = new Promise<number>((resolve) => {
+      ws.addEventListener("close", (event) => resolve(event.code), { once: true });
+    });
+
+    await expect(
+      run(s, async (instance, ctx) => {
+        const spy = vi
+          .spyOn(ctx.storage, "deleteAll")
+          .mockRejectedValueOnce(new Error("storage unavailable"));
+        try {
+          await instance.purge();
+        } finally {
+          spy.mockRestore();
+        }
+      }),
+    ).rejects.toThrow("storage unavailable");
+    expect(await closed).toBe(1000);
   });
 });

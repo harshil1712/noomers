@@ -26,7 +26,7 @@ export async function createDashboardSite(c: Ctx, request: Request) {
   const body = await readJsonBody(request, createBody);
   if (body instanceof Response) return body;
   try {
-    const site = await new SitesRepository(c.env.DB).create(body);
+    const site = await new SitesRepository(c.env.DB).create({ ...body, ownerId: c.user.id });
     return Response.json(
       { domain: site.domain, timezone: site.timezone, trackerId: site.trackerId },
       { status: 201 },
@@ -41,7 +41,7 @@ export async function updateDashboardSite(c: Ctx, request: Request, domain: stri
   const body = await readJsonBody(request, patchBody);
   if (body instanceof Response) return body;
   try {
-    const site = await new SitesRepository(c.env.DB).update(domain, {
+    const site = await new SitesRepository(c.env.DB).update(domain, c.user.id, {
       timezone: body.timezone,
     });
     return site
@@ -54,7 +54,7 @@ export async function updateDashboardSite(c: Ctx, request: Request, domain: stri
 
 /** DELETE /api/dashboard/sites/:domain → 200 / 404 / 502 on purge failure. */
 export async function deleteDashboardSite(c: Ctx, domain: string) {
-  const result = await deleteSite(c.env, domain);
+  const result = await deleteSite(c.env, domain, c.user.id);
   if (!result.deleted) {
     return Response.json({ error: "Site not found" }, { status: 404 });
   }

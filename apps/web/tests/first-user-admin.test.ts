@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { describe, it, expect, beforeAll } from "vite-plus/test";
-import { migrate, signUp, verifyLatest, signIn, PASSWORD } from "./helpers";
+import { migrate, signUp, verifyLatest, signIn, seedApiKey, seedSite, PASSWORD } from "./helpers";
 
 const DASH = "https://worker.test/api/dashboard/sites";
 const CONFIG = "https://x/api/public-config";
@@ -18,6 +18,10 @@ function roleOf(email: string) {
 
 function cookieOf(res: Response) {
   return res.headers.get("set-cookie") ?? "";
+}
+
+async function clearOwnershipRows() {
+  await env.DB.batch([env.DB.prepare("DELETE FROM api_keys"), env.DB.prepare("DELETE FROM sites")]);
 }
 
 describe("first-user admin fallback", () => {
@@ -138,6 +142,82 @@ describe("dynamic sign-up gate", () => {
       expect(r.status).toBe(200);
     } finally {
       env.SIGNUP_DISABLED = saved;
+    }
+  });
+});
+
+describe("ownership-aware bootstrap guards", () => {
+  beforeAll(migrate);
+
+  it("empty SIGNUP_DISABLED closes when sites or keys exist even without an admin", async () => {
+    const saved = env.SIGNUP_DISABLED;
+    env.SIGNUP_DISABLED = "";
+    try {
+      for (const seed of ["site", "key"] as const) {
+        await clearOwnershipRows();
+        await demoteAll();
+        if (seed === "site") await seedSite(`gate-${crypto.randomUUID().slice(0, 8)}.dev`);
+        else await seedApiKey("sites", crypto.randomUUID());
+
+        const config = await SELF.fetch(CONFIG);
+        expect((await config.json<{ signupEnabled: boolean }>()).signupEnabled).toBe(false);
+        const email = `blocked-${seed}-${crypto.randomUUID()}@t.dev`;
+        expect((await signUp(email)).status).not.toBe(200);
+        expect(
+          await env.DB.prepare("SELECT 1 FROM user WHERE email = ?").bind(email).first(),
+        ).toBeNull();
+      }
+    } finally {
+      await clearOwnershipRows();
+      env.SIGNUP_DISABLED = saved;
+    }
+  });
+
+  it("first-admin fallback does not auto-claim when sites or keys exist", async () => {
+    const savedSignup = env.SIGNUP_DISABLED;
+    const savedOwner = env.OWNER_ADMIN_EMAIL;
+    env.SIGNUP_DISABLED = "false";
+    env.OWNER_ADMIN_EMAIL = "";
+    try {
+      for (const seed of ["site", "key"] as const) {
+        await clearOwnershipRows();
+        await demoteAll();
+        if (seed === "site") await seedSite(`bootstrap-${crypto.randomUUID().slice(0, 8)}.dev`);
+        else await seedApiKey("sites", crypto.randomUUID());
+
+        const email = `no-claim-${seed}-${crypto.randomUUID()}@t.dev`;
+        await signUp(email);
+        await verifyLatest(email);
+        expect((await roleOf(email))?.role).not.toBe("admin");
+      }
+    } finally {
+      await clearOwnershipRows();
+      env.SIGNUP_DISABLED = savedSignup;
+      env.OWNER_ADMIN_EMAIL = savedOwner;
+    }
+  });
+
+  it("a configured owner can recover admin access without claiming existing sites", async () => {
+    const email = `recovery-${crypto.randomUUID()}@t.dev`;
+    const savedOwner = env.OWNER_ADMIN_EMAIL;
+    const savedSignup = env.SIGNUP_DISABLED;
+    env.OWNER_ADMIN_EMAIL = email;
+    env.SIGNUP_DISABLED = "false";
+    try {
+      await demoteAll();
+      await seedSite("recovery.example");
+      await signUp(email);
+      await verifyLatest(email);
+      expect((await roleOf(email))?.role).toBe("admin");
+      expect(
+        await env.DB.prepare(
+          "SELECT owner_id FROM sites WHERE domain = 'recovery.example'",
+        ).first(),
+      ).toEqual({ owner_id: null });
+    } finally {
+      env.OWNER_ADMIN_EMAIL = savedOwner;
+      env.SIGNUP_DISABLED = savedSignup;
+      await clearOwnershipRows();
     }
   });
 });

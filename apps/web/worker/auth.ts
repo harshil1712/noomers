@@ -109,13 +109,15 @@ export function createAuth(env: Env) {
                 });
               }
             } else if (!env.OWNER_ADMIN_EMAIL) {
-              // No owner configured: the first verified account to get a
-              // session becomes admin — one atomic UPDATE so two concurrent
-              // verifies can't both win.
+              // No owner configured and no ownership-bearing data: the first
+              // verified account to get a session becomes admin — one atomic
+              // UPDATE so two concurrent verifies can't both win.
               await env.DB.prepare(
                 `UPDATE user SET role = 'admin'
                  WHERE id = ? AND email_verified = 1
-                   AND NOT EXISTS (SELECT 1 FROM user WHERE role = 'admin')`,
+                   AND NOT EXISTS (SELECT 1 FROM user WHERE role = 'admin')
+                   AND NOT EXISTS (SELECT 1 FROM sites)
+                   AND NOT EXISTS (SELECT 1 FROM api_keys)`,
               )
                 .bind(session.userId)
                 .run();

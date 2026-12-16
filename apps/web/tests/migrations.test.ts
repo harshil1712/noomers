@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate } from "./helpers";
+import { migrate, seedUser } from "./helpers";
 import { SitesRepository } from "../worker/sites/repository";
 
 const TABLES = [
@@ -40,10 +40,17 @@ describe("D1 migration baseline", () => {
     }>();
     expect(tombstoneColumns.results.map((r) => r.name)).toContain("site_key");
 
+    expect(siteColumns.results.map((r) => r.name)).toContain("owner_id");
+
     const siteIndexes = await env.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sites'",
     ).all<{ name: string }>();
     expect(siteIndexes.results.map((r) => r.name)).toContain("sites_site_key_idx");
+    expect(siteIndexes.results.map((r) => r.name)).toContain("sites_owner_domain_idx");
+    const keyIndexes = await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'api_keys'",
+    ).all<{ name: string }>();
+    expect(keyIndexes.results.map((r) => r.name)).toContain("api_keys_creator_created_idx");
   });
 
   test("inserts without site_key default it to the domain via triggers", async () => {
@@ -68,8 +75,9 @@ describe("D1 migration baseline", () => {
   test("site deletion records a tombstone with its site_key", async () => {
     const domain = "deleteme.example";
     const repository = new SitesRepository(env.DB);
-    const site = await repository.create({ domain });
-    await expect(repository.delete(domain)).resolves.toBe(true);
+    await seedUser({ id: "owner-1" });
+    const site = await repository.create({ domain, ownerId: "owner-1" });
+    await expect(repository.delete(domain, "owner-1")).resolves.toBe(site.siteKey);
 
     const tombstone = await env.DB.prepare(
       "SELECT domain, site_key FROM site_tombstones WHERE domain = ?",

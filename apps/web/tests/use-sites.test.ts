@@ -56,3 +56,53 @@ describe("refreshSites", () => {
     });
   });
 });
+
+describe("site cache identity", () => {
+  it("clears sites when the account changes", async () => {
+    stubFetch(200, { details: [{ domain: "alice.test", timezone: "UTC" }] });
+    const { refreshSites, sitesSnapshot, syncSitesUser } = await import("../src/lib/use-sites");
+    syncSitesUser("alice");
+    await refreshSites();
+    expect(sitesSnapshot().sites?.map((site) => site.domain)).toEqual(["alice.test"]);
+
+    syncSitesUser("bob");
+    expect(sitesSnapshot()).toEqual({ sites: null, error: false, forbidden: false });
+  });
+
+  it("ignores a late response started before an account change", async () => {
+    let resolveFirst: ((response: Response) => void) | undefined;
+    globalThis.fetch = (() =>
+      new Promise<Response>((resolve) => {
+        resolveFirst = resolve;
+      })) as typeof fetch;
+    const { refreshSites, sitesSnapshot, syncSitesUser } = await import("../src/lib/use-sites");
+    syncSitesUser("alice");
+    const stale = refreshSites();
+    syncSitesUser("bob");
+    resolveFirst?.(
+      new Response(JSON.stringify({ details: [{ domain: "alice.test", timezone: "UTC" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    await stale;
+    expect(sitesSnapshot()).toEqual({ sites: null, error: false, forbidden: false });
+  });
+
+  it("clears loaded sites on a 401 and recovers on retry", async () => {
+    stubFetch(200, { details: [{ domain: "alice.test", timezone: "UTC" }] });
+    const { refreshSites, sitesSnapshot, syncSitesUser } = await import("../src/lib/use-sites");
+    syncSitesUser("alice");
+    await refreshSites();
+    expect(sitesSnapshot().sites).toHaveLength(1);
+
+    stubFetch(401, { error: "Unauthorized" });
+    await refreshSites();
+    expect(sitesSnapshot()).toEqual({ sites: null, error: true, forbidden: false });
+
+    stubFetch(200, { details: [{ domain: "alice.test", timezone: "UTC" }] });
+    await refreshSites();
+    expect(sitesSnapshot()).toMatchObject({ error: false, forbidden: false });
+    expect(sitesSnapshot().sites).toHaveLength(1);
+  });
+});

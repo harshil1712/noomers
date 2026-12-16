@@ -26,8 +26,8 @@ export async function handleStatsQuery(
   if (contentLength > 64 * 1024) {
     return Response.json({ error: "Request body is too large" }, { status: 413 });
   }
-  const unauthorized = await requireAPIKey(request, env, "stats");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(request, env, "stats");
+  if (auth instanceof Response) return auth;
   try {
     const body = await request.text();
     if (new TextEncoder().encode(body).byteLength > 64 * 1024) {
@@ -38,7 +38,7 @@ export async function handleStatsQuery(
       throw new StatsAPIError("site_id is required");
     }
     const input = parsed.data;
-    const site = await new SitesRepository(env.DB).get(input.site_id);
+    const site = await new SitesRepository(env.DB).get(input.site_id, auth.ownerId);
     if (!site) {
       return Response.json({ error: "Site not found" }, { status: 404 });
     }
@@ -47,7 +47,7 @@ export async function handleStatsQuery(
         sessionAnalytics(),
         { ...input, site_id: site.domain },
         site.timezone,
-        await new GoalsRepository(env.DB).list(site.domain),
+        await new GoalsRepository(env.DB, auth.ownerId).list(site.domain),
         site.siteKey,
       ),
     );

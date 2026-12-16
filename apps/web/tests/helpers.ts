@@ -66,18 +66,57 @@ export async function verifiedSessionCookie(email: string) {
   return v.headers.get("set-cookie") ?? "";
 }
 
+export async function userIdForEmail(email: string): Promise<string> {
+  const row = await env.DB.prepare("SELECT id FROM user WHERE email = ?")
+    .bind(email)
+    .first<{ id: string }>();
+  expect(row?.id).toBeTruthy();
+  return row!.id;
+}
+
 // --- noomers analytics seeds ------------------------------------------------
+
+/** Insert a Better Auth user directly — API-key fixtures need a real creator
+ * for the live ownership join, without going through the auth routes. */
+export async function seedUser(
+  opts: {
+    id?: string;
+    email?: string;
+    role?: string;
+    emailVerified?: boolean;
+    banned?: boolean | null;
+  } = {},
+) {
+  const id = opts.id ?? crypto.randomUUID();
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO user (id, name, email, email_verified, created_at, updated_at, role, banned)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      id,
+      "T",
+      opts.email ?? `${id}@t.dev`,
+      opts.emailVerified === false ? 0 : 1,
+      now,
+      now,
+      opts.role ?? "admin",
+      opts.banned === undefined ? 0 : opts.banned === null ? null : opts.banned ? 1 : 0,
+    )
+    .run();
+  return id;
+}
 
 /** Insert a sites row directly — the v1 route tests seed the registry rather
  * than going through the API under test. */
 export async function seedSite(
   domain: string,
-  opts: { timezone?: string; trackerConfig?: object; siteKey?: string } = {},
+  opts: { timezone?: string; trackerConfig?: object; siteKey?: string; ownerId?: string } = {},
 ) {
   const siteKey = opts.siteKey ?? crypto.randomUUID();
   await env.DB.prepare(
-    `INSERT INTO sites (domain, site_key, tracker_id, timezone, tracker_script_configuration)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO sites (domain, site_key, tracker_id, timezone, tracker_script_configuration, owner_id)
+     VALUES (?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       domain,
@@ -85,6 +124,7 @@ export async function seedSite(
       crypto.randomUUID(),
       opts.timezone ?? "Etc/UTC",
       JSON.stringify(opts.trackerConfig ?? {}),
+      opts.ownerId ?? null,
     )
     .run();
   return siteKey;
@@ -118,11 +158,11 @@ export async function seedCustomProperty(siteId: string, property: string) {
 /** Create a dashboard-managed API key directly in D1 — the API route tests
  * authenticate with a real `nmr_` key rather than going through the
  * dashboard POST under test. */
-export async function seedApiKey(scope: "stats" | "sites") {
+export async function seedApiKey(scope: "stats" | "sites", ownerId?: string) {
   const { key } = await new ApiKeysRepository(env.DB).create({
     name: `test-${scope}`,
     scope,
-    createdBy: "test",
+    createdBy: ownerId ?? (await seedUser()),
   });
   return key;
 }

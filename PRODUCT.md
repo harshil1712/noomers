@@ -29,6 +29,12 @@
 - Privacy guarantees are architecture, not policy: salted daily-rotating visitor IDs, no raw IP/UA persistence, no cross-day/site/device linking.
 - Self-hosted = data sovereignty: events never leave the owner's Cloudflare account.
 
+## Open-source direction
+
+- Keep the complete analytics application independently deployable. The self-hosted Worker uses `createApp()`; another deployment can add routes without copying the dashboard or analytics code.
+- Users will own sites directly. Single-owner self-hosting stays the default. If we add collaboration later, owners will share individual sites rather than manage an organization.
+- Deleting a self-hosted login preserves sites and history. In Cloud, confirming account deletion stops collection and access immediately and starts permanent erasure of the account, every owned site and all associated data. Canceling a subscription is a separate action.
+
 ## Non-goals
 
-- Multi-tenant/billing/team features, site-scoped API keys, full Plausible parity, a hosted SaaS offering.
+- Operating a hosted service or handling billing in this repository, site-scoped API keys, full Plausible parity.

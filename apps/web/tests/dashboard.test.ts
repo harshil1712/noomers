@@ -1,11 +1,12 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { describe, expect, test } from "vitest";
 import { beforeAll } from "vitest";
 import { migrate, seedGoal, seedSite, verifiedSessionCookie } from "./helpers";
 
 const BASE = "https://worker.test/api/dashboard";
 let cookie = "";
+let ownerId = "";
 
 async function authed() {
   return cookie;
@@ -14,6 +15,10 @@ async function authed() {
 beforeAll(async () => {
   await migrate();
   cookie = await verifiedSessionCookie("owner@example.com");
+  const owner = await env.DB.prepare("SELECT id FROM user WHERE email = ?")
+    .bind("owner@example.com")
+    .first<{ id: string }>();
+  ownerId = owner!.id;
 });
 
 describe("/api/dashboard/* auth", () => {
@@ -34,7 +39,7 @@ describe("/api/dashboard/* auth", () => {
   test("admin → sites list", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
-    await seedSite(domain);
+    await seedSite(domain, { ownerId });
     const res = await SELF.fetch(`${BASE}/sites`, { headers: { Cookie: cookie } });
     expect(res.status).toBe(200);
     const body = await res.json<{ sites: string[] }>();
@@ -44,7 +49,7 @@ describe("/api/dashboard/* auth", () => {
   test("admin → stats shape (Basin not configured errors or returns metrics)", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
-    await seedSite(domain);
+    await seedSite(domain, { ownerId });
     const res = await SELF.fetch(`${BASE}/stats?site=${domain}&interval=7d`, {
       headers: { Cookie: cookie },
     });
@@ -56,7 +61,7 @@ describe("/api/dashboard/* auth", () => {
   test("admin → paths breakdown shape", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
-    await seedSite(domain);
+    await seedSite(domain, { ownerId });
     const res = await SELF.fetch(`${BASE}/paths?site=${domain}&interval=7d&page=1`, {
       headers: { Cookie: cookie },
     });
@@ -74,7 +79,7 @@ describe("/api/dashboard/* auth", () => {
   test("goals list shape", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
-    await seedSite(domain);
+    await seedSite(domain, { ownerId });
     await seedGoal(domain, { name: "signup", type: "event", value: "signup" });
     const res = await SELF.fetch(`${BASE}/goals?site=${domain}&interval=7d`, {
       headers: { Cookie: cookie },

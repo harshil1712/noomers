@@ -52,9 +52,9 @@ function context(
       this.bindArgs = args;
       return this;
     },
-    // .get() reads array rows via raw() — [id, scope] order.
+    // .get() reads array rows via raw() — [id, scope, ownerId] order.
     raw: vi.fn(async () =>
-      apiKeyStatement.bindArgs[0] === validKeyHash ? [["key-1", "stats"]] : [],
+      apiKeyStatement.bindArgs[0] === validKeyHash ? [["key-1", "stats", "owner-1"]] : [],
     ),
     // touch() UPDATE on a successful auth.
     run: vi.fn().mockResolvedValue({}),

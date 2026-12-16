@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   cardBreakdown,
   goals,
@@ -9,10 +9,15 @@ import {
   timeseries,
 } from "../worker/routes/dashboard";
 import type { R2SQLAPI } from "../worker/analytics/r2-sql";
-import { migrate, seedGoal, seedSite } from "./helpers";
+import { migrate, seedGoal, seedSite, seedUser } from "./helpers";
 
 /** Stub analytics accessor — handlers take it as an injected seam. */
 const ADMIN = { id: "admin-1", role: "admin" };
+
+beforeAll(async () => {
+  await migrate();
+  await seedUser({ id: ADMIN.id });
+});
 
 /** D1 stub resolving `sites.get(domain)` with site_key === domain. */
 function siteDbStub(record: unknown = "row") {
@@ -290,7 +295,7 @@ describe("dashboard handlers (ported loader tests)", () => {
   test("goals returns goals with conversions", async () => {
     await migrate();
     const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
-    const siteKey = await seedSite(domain);
+    const siteKey = await seedSite(domain, { ownerId: ADMIN.id });
     await seedGoal(domain, { name: "signup", type: "event", value: "signup" });
     const getGoalBreakdown = vi.fn().mockResolvedValue({
       visitors: 10,
@@ -326,7 +331,7 @@ describe("dashboard handlers (ported loader tests)", () => {
   test("stats, timeseries and cards query Basin SQL by site_key when D1 is bound", async () => {
     await migrate();
     const domain = `k${crypto.randomUUID().slice(0, 8)}.dev`;
-    const siteKey = await seedSite(domain);
+    const siteKey = await seedSite(domain, { ownerId: ADMIN.id });
     const env = { DB: (await import("cloudflare:test")).env.DB } as unknown as Env;
     const c = (analytics: Partial<R2SQLAPI>) => ({
       env,
@@ -368,7 +373,7 @@ describe("dashboard handlers (ported loader tests)", () => {
   test("mutateGoal create/delete round trip", async () => {
     await migrate();
     const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
-    await seedSite(domain);
+    await seedSite(domain, { ownerId: ADMIN.id });
     const env = { DB: (await import("cloudflare:test")).env.DB } as unknown as Env;
     const form = new FormData();
     form.set("site", domain);

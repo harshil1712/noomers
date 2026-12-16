@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, verifiedSessionCookie } from "./helpers";
+import { migrate, seedApiKey, seedUser, verifiedSessionCookie } from "./helpers";
 import { hashApiKey } from "../worker/api-keys/repository";
 
 const BASE = "https://worker.test/api/dashboard/api-keys";
@@ -135,6 +135,16 @@ describe("API key authentication", () => {
     expect((await v1Sites(key)).status).toBe(401);
     expect((await statsQuery(key)).status).toBe(401);
     expect((await v1Sites("nmr_doesnotexist")).status).toBe(401);
+  });
+
+  test("a key whose creator is no longer an eligible admin → 401", async () => {
+    const creator = await seedUser();
+    const key = await seedApiKey("sites", creator);
+    expect((await v1Sites(key)).status).toBe(200);
+
+    await env.DB.prepare("UPDATE user SET banned = 1 WHERE id = ?").bind(creator).run();
+    expect((await v1Sites(key)).status).toBe(401);
+    expect((await statsQuery(key)).status).toBe(401);
   });
 
   test("last_used_at is recorded after a successful call", async () => {

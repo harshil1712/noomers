@@ -47,7 +47,18 @@ describe("/api/dashboard/sites mutations", () => {
     const domain = `c${crypto.randomUUID().slice(0, 8)}.dev`;
     const res = await req(BASE, "POST", { domain, timezone: "Europe/Berlin" });
     expect(res.status).toBe(201);
-    expect(await res.json()).toMatchObject({ domain, timezone: "Europe/Berlin" });
+    const json = await res.json<Record<string, unknown>>();
+    expect(json).toMatchObject({ domain, timezone: "Europe/Berlin" });
+    expect(json).not.toHaveProperty("owner_id");
+    expect(json).not.toHaveProperty("ownerId");
+
+    const owner = await env.DB.prepare("SELECT id FROM user WHERE email = ?")
+      .bind("owner@example.com")
+      .first<{ id: string }>();
+    const row = await env.DB.prepare("SELECT owner_id FROM sites WHERE domain = ?")
+      .bind(domain)
+      .first<{ owner_id: string | null }>();
+    expect(row?.owner_id).toBe(owner?.id);
 
     const list = await req(BASE, "GET");
     const body = await list.json<{ sites: string[]; details: { domain: string }[] }>();
@@ -55,9 +66,11 @@ describe("/api/dashboard/sites mutations", () => {
     expect(body.details.map((d) => d.domain)).toContain(domain);
   });
 
-  test("create with unknown key → 400", async () => {
-    const res = await req(BASE, "POST", { domain: "x.dev", nope: true });
-    expect(res.status).toBe(400);
+  test("create with unknown or owner key → 400", async () => {
+    expect((await req(BASE, "POST", { domain: "x.dev", nope: true })).status).toBe(400);
+    expect(
+      (await req(BASE, "POST", { domain: "x.dev", owner_id: crypto.randomUUID() })).status,
+    ).toBe(400);
   });
 
   test("create with invalid domain/timezone → 400", async () => {
@@ -70,7 +83,9 @@ describe("/api/dashboard/sites mutations", () => {
   test("create duplicate / tombstoned → 400", async () => {
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain);
-    expect((await req(BASE, "POST", { domain })).status).toBe(400);
+    const duplicate = await req(BASE, "POST", { domain });
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.json()).toEqual({ error: "This domain is already registered." });
   });
 
   test("oversized body → 413", async () => {

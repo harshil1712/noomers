@@ -19,6 +19,8 @@ Hand-maintained SQL, applied by Alchemy on deploy (see `alchemy.run.ts`).
   `AFTER INSERT` triggers).
 - `0008_visitor_salts.sql` — daily rotating visitor salts
   (`visitor_salts`).
+- `0009_site_ownership.sql` — nullable site ownership and owner/key-listing
+  indexes; existing sites backfill only for one eligible admin.
 
 Migrations are append-only: add the next numbered file and never edit or
 rename one that any deployment has applied.

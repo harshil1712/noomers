@@ -73,8 +73,8 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 
 ### Dashboard and auth
 
-- Better Auth owns all auth: email+password with mandatory verification, Google OAuth (optional), Turnstile on sign-up/sign-in/reset, `SIGNUP_DISABLED` support (`true` closed, `false` open, empty closes once an admin exists).
-- The dashboard is single-owner self-hosted: every dashboard surface (`/api/dashboard/*` and `/realtime/:siteId`) requires a session user with `role === "admin"`; `OWNER_ADMIN_EMAIL` bootstraps the admin — if unset, the first verified account to get a session becomes admin. Non-admin signed-in users get 403.
+- Better Auth owns all auth: email+password with mandatory verification, Google OAuth (optional), Turnstile on sign-up/sign-in/reset, `SIGNUP_DISABLED` support (`true` closed, `false` open, empty closes once any admin, site or API key exists).
+- The dashboard is single-owner self-hosted: every dashboard surface (`/api/dashboard/*` and `/realtime/:siteId`) requires a session user with `role === "admin"`; `OWNER_ADMIN_EMAIL` bootstraps the admin — if unset, the first verified account to get a session becomes admin only when no admin, site or API key exists. Non-admin signed-in users get 403.
 - Plausible APIs authenticate with dashboard-managed API keys (Settings → API keys); `SERVER_EVENTS_TOKEN` gates the server-tracker trust path.
 
 ## Non-negotiable invariants

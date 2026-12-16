@@ -40,8 +40,8 @@ accept only Workers Scripts Write. Secrets Store is for Alchemy's state store
 | `CLOUDFLARE_ZONE_ID`                        | Zone ID for the apex domain                                                   | Prod only — Turnstile + Email                 |
 | `WORKERS_DEV_SUBDOMAIN`                     | your `*.workers.dev` subdomain                                                | Used to build preview URLs                    |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth client; redirect `https://app.<domain>/api/auth/callback/google` | Optional — empty disables Google              |
-| `OWNER_ADMIN_EMAIL`                         | verified owner email for admin bootstrap                                      | Set it — else the first sign-up becomes admin |
-| `SIGNUP_DISABLED`                           | `production` **variable** (not secret) — `true` closed, `false` always open   | Optional — unset closes once an admin exists  |
+| `OWNER_ADMIN_EMAIL`                         | verified owner email for admin bootstrap                                      | Set before first signup on a fresh install    |
+| `SIGNUP_DISABLED`                           | `production` **variable** (not secret) — `true` closed, `false` always open   | Unset closes on any admin, site or API key    |
 
 **First deploy:** a new project's first PR can't get a Worker Preview —
 previews are versions of the production Workers, which don't exist until the
@@ -114,6 +114,20 @@ Managed snapshot expiration on the Data Catalog (enabled in
   day the salt is minted fresh, so visitor counts for the first UTC day
   step once at cutover (continuing visitors count as new until the next
   daily rotation).
+
+## Recover a self-hosted login
+
+If the last admin deletes their login, sites and history remain. Existing sites or API keys block both default signup and automatic first-admin promotion. Set `OWNER_ADMIN_EMAIL` to the intended owner and temporarily set `SIGNUP_DISABLED=false` if they need to register. Have them verify their email and sign in, then restore the signup setting.
+
+The new login gets a new user ID, even for the same email. Verify ownership and explicitly assign only the intended unowned sites to that ID in D1. Create new API keys; old keys do not transfer. A temporary ban also disables keys until Better Auth clears the ban on sign-in or an admin lifts it.
+
+### Ownership, realtime access, and cleanup timing
+
+Upgraded installs can intentionally contain sites with `owner_id NULL` when the migration could not prove one eligible owner. Public browser collection for those active sites continues, but no dashboard, Sites API, Stats API, or realtime session can manage them until an operator explicitly maps them to a verified user ID. Do not rerun the automatic backfill after resolving accounts by hand.
+
+Realtime WebSockets carry a five-minute access lease. Loss of access is enforced when the Durable Object closes an expired socket with code `4001`; because enforcement is lease-based and checked on the realtime tick, revocation takes about five minutes rather than being instantaneous. Deleting a site closes its realtime sockets and attempts to purge that site's realtime object immediately; if the purge fails, the worker retries it once inline with a fresh object stub; if both attempts fail, the deletion response remains a warning. With normal alarm delivery, the realtime buffer self-expires within 45 minutes after a failed purge (30-minute retention plus a 15-minute idle tick). Later manual Iceberg erasure is still the operator-run process documented above — no guaranteed physical cleanup deadline is implied.
+
+`SERVER_EVENTS_TOKEN` is a deployment-wide self-hosting escape hatch. Keep it self-host only and do not distribute it to customers; it must be disabled by the future hosted-mode step before multi-customer server ingestion is offered.
 
 ## Before going live
 

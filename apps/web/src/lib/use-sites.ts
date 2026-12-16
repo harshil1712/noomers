@@ -12,28 +12,46 @@ interface SitesState {
   forbidden: boolean;
 }
 
-let state: SitesState = { sites: null, error: false, forbidden: false };
+const emptyState: SitesState = { sites: null, error: false, forbidden: false };
+
+let state: SitesState = emptyState;
 const listeners = new Set<() => void>();
 let loading = false;
+let userId: string | null = null;
+let generation = 0;
 
 function set(next: SitesState) {
   state = next;
   for (const l of listeners) l();
 }
 
+/** Reset the shared site cache when the authenticated identity changes. */
+export function syncSitesUser(nextUserId: string | null) {
+  if (userId === nextUserId) return;
+  userId = nextUserId;
+  generation++;
+  loading = false;
+  set(emptyState);
+}
+
 export async function refreshSites(): Promise<void> {
+  const requestGeneration = generation;
   loading = true;
   try {
     const r = await dashboardApi.sites();
+    if (generation !== requestGeneration) return;
     set({ sites: r.details, error: false, forbidden: false });
   } catch (e) {
-    if (e instanceof DashboardApiError && e.status === 403) {
+    if (generation !== requestGeneration) return;
+    if (e instanceof DashboardApiError && e.status === 401) {
+      set({ ...emptyState, error: true });
+    } else if (e instanceof DashboardApiError && e.status === 403) {
       set({ sites: null, error: false, forbidden: true });
     } else {
       set({ ...state, error: true });
     }
   } finally {
-    loading = false;
+    if (generation === requestGeneration) loading = false;
   }
 }
 

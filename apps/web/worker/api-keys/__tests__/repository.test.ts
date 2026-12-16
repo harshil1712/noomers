@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate } from "../../../tests/helpers";
+import { migrate, seedUser } from "../../../tests/helpers";
 import { ApiKeysRepository, generateApiKey, hashApiKey } from "../repository";
 
 // `env` is typed as Cloudflare.Env (empty); the real bindings live on Env.
@@ -13,7 +13,7 @@ describe("ApiKeysRepository", () => {
 
   test("create returns a nmr_ key, prefix and never stores plaintext", async () => {
     const { key, apiKey } = await repository().create(
-      { name: "CI", scope: "stats", createdBy: "user-1" },
+      { name: "CI", scope: "stats", createdBy: await seedUser() },
       1_000,
     );
     expect(key).toMatch(/^nmr_[A-Za-z0-9_-]{43}$/);
@@ -30,47 +30,87 @@ describe("ApiKeysRepository", () => {
     expect(JSON.stringify(row)).not.toContain(key);
   });
 
-  test("list is newest-first and includes revoked keys", async () => {
+  test("list is newest-first, owner-scoped, and includes revoked keys", async () => {
     const repo = repository();
-    const first = await repo.create({ name: "old", scope: "stats", createdBy: "u" }, 100);
-    const second = await repo.create({ name: "new", scope: "sites", createdBy: "u" }, 200);
-    await repo.revoke(first.apiKey.id, 300);
+    const ownerId = await seedUser();
+    const otherOwner = await seedUser();
+    const first = await repo.create({ name: "old", scope: "stats", createdBy: ownerId }, 100);
+    const second = await repo.create({ name: "new", scope: "sites", createdBy: ownerId }, 200);
+    const foreign = await repo.create(
+      { name: "foreign", scope: "sites", createdBy: otherOwner },
+      300,
+    );
+    await repo.revoke(first.apiKey.id, ownerId, 400);
 
-    const list = await repo.list();
-    const ids = list.map((k) => k.id);
-    expect(ids.indexOf(second.apiKey.id)).toBeLessThan(ids.indexOf(first.apiKey.id));
-    const revoked = list.find((k) => k.id === first.apiKey.id);
-    expect(revoked?.revoked_at).toBe(300);
+    const list = await repo.list(ownerId);
+    expect(list.map((k) => k.id)).toEqual([second.apiKey.id, first.apiKey.id]);
+    expect(list.some((k) => k.id === foreign.apiKey.id)).toBe(false);
+    expect(list.find((k) => k.id === first.apiKey.id)?.revoked_at).toBe(400);
   });
 
-  test("revoke is idempotent and returns false for unknown ids", async () => {
+  test("revoke is idempotent, owner-scoped, and returns false for unknown or foreign ids", async () => {
     const repo = repository();
-    const { apiKey } = await repo.create({ name: "x", scope: "stats", createdBy: "u" });
+    const ownerId = await seedUser();
+    const otherOwner = await seedUser();
+    const { apiKey } = await repo.create({
+      name: "x",
+      scope: "stats",
+      createdBy: ownerId,
+    });
 
-    expect(await repo.revoke(apiKey.id, 1_000)).toBe(true);
-    expect(await repo.revoke(apiKey.id, 2_000)).toBe(true);
-    const kept = (await repo.list()).find((k) => k.id === apiKey.id);
+    expect(await repo.revoke(apiKey.id, otherOwner, 500)).toBe(false);
+    expect(await repo.revoke(apiKey.id, ownerId, 1_000)).toBe(true);
+    expect(await repo.revoke(apiKey.id, ownerId, 2_000)).toBe(true);
+    const kept = (await repo.list(ownerId)).find((k) => k.id === apiKey.id);
     expect(kept?.revoked_at).toBe(1_000);
 
-    expect(await repo.revoke(crypto.randomUUID())).toBe(false);
+    expect(await repo.revoke(crypto.randomUUID(), ownerId)).toBe(false);
   });
 
-  test("findActiveByHash ignores revoked keys", async () => {
+  test("findActiveByHash returns ownership only for an eligible admin creator", async () => {
     const repo = repository();
-    const { key, apiKey } = await repo.create({ name: "x", scope: "stats", createdBy: "u" });
+    const ownerId = await seedUser();
+    const { key, apiKey } = await repo.create({ name: "x", scope: "stats", createdBy: ownerId });
     const hash = await hashApiKey(key);
     expect(await repo.findActiveByHash(hash)).toMatchObject({
       id: apiKey.id,
       scope: "stats",
+      ownerId,
     });
-    await repo.revoke(apiKey.id);
+    await repo.revoke(apiKey.id, ownerId);
     expect(await repo.findActiveByHash(hash)).toBeNull();
     expect(await repo.findActiveByHash("0".repeat(64))).toBeNull();
   });
 
+  test.each([
+    ["missing user", undefined],
+    ["plain user", { role: "user" }],
+    ["unverified admin", { emailVerified: false }],
+    ["banned admin", { banned: true }],
+  ])("findActiveByHash rejects a key whose creator is %s", async (_label, userOpts) => {
+    const repo = repository();
+    const createdBy = userOpts === undefined ? crypto.randomUUID() : await seedUser(userOpts);
+    const { key } = await repo.create({ name: "x", scope: "stats", createdBy });
+    expect(await repo.findActiveByHash(await hashApiKey(key))).toBeNull();
+  });
+
+  test("findActiveByHash accepts a null banned flag as unbanned", async () => {
+    const repo = repository();
+    const ownerId = await seedUser({ banned: null });
+    const { key, apiKey } = await repo.create({ name: "x", scope: "stats", createdBy: ownerId });
+    expect(await repo.findActiveByHash(await hashApiKey(key))).toMatchObject({
+      id: apiKey.id,
+      ownerId,
+    });
+  });
+
   test("touch updates last_used_at at most once per minute", async () => {
     const repo = repository();
-    const { apiKey } = await repo.create({ name: "x", scope: "sites", createdBy: "u" });
+    const { apiKey } = await repo.create({
+      name: "x",
+      scope: "sites",
+      createdBy: await seedUser(),
+    });
     const lastUsed = async () =>
       (
         await db()

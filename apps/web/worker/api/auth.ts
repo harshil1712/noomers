@@ -15,7 +15,7 @@ export async function requireAPIKey(
   request: Request,
   env: Env,
   scope: ApiKeyScope,
-): Promise<Response | null> {
+): Promise<Response | { ownerId: string; scope: ApiKeyScope }> {
   const authorization = request.headers.get("Authorization") ?? "";
   const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
   if (!token) return invalidKey();
@@ -25,7 +25,7 @@ export async function requireAPIKey(
     const row = await repository.findActiveByHash(await hashApiKey(token));
     if (row && (row.scope === "sites" || row.scope === scope)) {
       await repository.touch(row.id);
-      return null;
+      return { ownerId: row.ownerId, scope: row.scope };
     }
   }
 

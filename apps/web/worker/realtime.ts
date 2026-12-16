@@ -1,5 +1,10 @@
 export async function handleRealtime(request: Request, env: Env, url: URL): Promise<Response> {
-  const siteId = decodeURIComponent(url.pathname.slice("/realtime/".length));
+  let siteId: string;
+  try {
+    siteId = decodeURIComponent(url.pathname.slice("/realtime/".length));
+  } catch {
+    return new Response("Not Found", { status: 404 });
+  }
   if (!siteId) return new Response("Not Found", { status: 404 });
   if (!env.SITE_EVENTS) {
     return new Response("Realtime unavailable", { status: 503 });
@@ -19,22 +24,22 @@ export async function handleRealtime(request: Request, env: Env, url: URL): Prom
     }
   }
   // Dashboard session (Better Auth) — realtime is an admin-only surface.
-  const { authorizeDashboard, authorizeSite, getSessionUser } = await import("./authz");
+  const { authorizeDashboard, getSessionUser } = await import("./authz");
   const { SitesRepository } = await import("./sites/repository");
   const user = await getSessionUser(request, env);
   const dashboardAuth = authorizeDashboard(user);
   if (!dashboardAuth.ok) {
     return new Response(dashboardAuth.message, { status: dashboardAuth.status });
   }
-  const repository = new SitesRepository(env.DB);
-  const status = await repository.collectionStatus(siteId);
-  if (status.status !== "active") {
+  let site;
+  try {
+    site = await new SitesRepository(env.DB).get(siteId, dashboardAuth.user.id);
+  } catch {
+    return new Response("Realtime unavailable", { status: 503 });
+  }
+  if (!site) {
     return new Response("Not Found", { status: 404 });
   }
-  const siteAuth = authorizeSite(dashboardAuth.user, status.siteKey);
-  if (!siteAuth.ok) {
-    return new Response(siteAuth.message, { status: siteAuth.status });
-  }
   const namespace = env.SITE_EVENTS;
-  return namespace.get(namespace.idFromName(status.siteKey)).fetch(request);
+  return namespace.get(namespace.idFromName(site.siteKey)).fetch(request);
 }

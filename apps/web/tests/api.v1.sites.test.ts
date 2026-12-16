@@ -1,11 +1,12 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, seedSite, seedApiKey } from "./helpers";
+import { migrate, seedSite, seedApiKey, seedUser } from "./helpers";
 import { GoalsRepository } from "../worker/goals/repository";
 import { SINGLE_ORGANIZATION } from "../worker/sites/team";
 
 let authToken = "";
+let ownerId = "";
 
 function request(path: string, method = "GET", body?: unknown, token = authToken) {
   return SELF.fetch(`https://analytics.example${path}`, {
@@ -21,8 +22,9 @@ function request(path: string, method = "GET", body?: unknown, token = authToken
 describe("Plausible Sites API", () => {
   beforeAll(async () => {
     await migrate();
-    authToken = await seedApiKey("sites");
-    await seedSite("example.com", { timezone: "Europe/London" });
+    ownerId = await seedUser();
+    authToken = await seedApiKey("sites", ownerId);
+    await seedSite("example.com", { timezone: "Europe/London", ownerId });
   });
 
   test("lists sites with pagination metadata", async () => {
@@ -64,7 +66,8 @@ describe("Plausible Sites API", () => {
     });
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
+    const json = await response.json<Record<string, unknown>>();
+    expect(json).toMatchObject({
       domain: "created.example",
       timezone: "Europe/London",
       custom_properties: [],
@@ -73,6 +76,46 @@ describe("Plausible Sites API", () => {
         outbound_links: true,
       },
     });
+    expect(json).not.toHaveProperty("owner_id");
+    expect(json).not.toHaveProperty("ownerId");
+    const row = await env.DB.prepare("SELECT owner_id FROM sites WHERE domain = ?")
+      .bind("created.example")
+      .first<{ owner_id: string | null }>();
+    expect(row?.owner_id).toBe(ownerId);
+  });
+
+  test.each(["owner_id", "ownerId"])("rejects %s on create and update", async (field) => {
+    const ownedDomain = `owned-${crypto.randomUUID().slice(0, 8)}.dev`;
+    const createDomain = `forged-${crypto.randomUUID().slice(0, 8)}.dev`;
+    await seedSite(ownedDomain, { ownerId });
+
+    const createResponse = await request("/api/v1/sites", "POST", {
+      domain: createDomain,
+      [field]: crypto.randomUUID(),
+    });
+    expect(createResponse.status).toBe(400);
+    expect(
+      await env.DB.prepare("SELECT domain FROM sites WHERE domain = ?").bind(createDomain).first(),
+    ).toBeNull();
+
+    const updateResponse = await request(`/api/v1/sites/${ownedDomain}`, "PUT", {
+      [field]: crypto.randomUUID(),
+    });
+    expect(updateResponse.status).toBe(400);
+    const row = await env.DB.prepare("SELECT owner_id FROM sites WHERE domain = ?")
+      .bind(ownedDomain)
+      .first<{ owner_id: string | null }>();
+    expect(row?.owner_id).toBe(ownerId);
+  });
+
+  test("rejects a non-object JSON body without throwing", async () => {
+    const response = await SELF.fetch("https://analytics.example/api/v1/sites", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify("a string, not an object"),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: expect.any(String) });
   });
 
   test("gets, updates, and deletes a site", async () => {
@@ -103,13 +146,13 @@ describe("Plausible Sites API", () => {
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).not.toHaveProperty("currency");
 
-    const goals = await new GoalsRepository(env.DB).list(domain);
+    const goals = await new GoalsRepository(env.DB, ownerId).list(domain);
     expect(goals[0].currency).toBe("USD");
 
     // find-or-create returns the existing goal; a different currency is ignored
     await put({ goal_type: "event", event_name: "buy", display_name: "buy", currency: "EUR" });
-    expect((await new GoalsRepository(env.DB).list(domain)).length).toBe(1);
-    expect((await new GoalsRepository(env.DB).list(domain))[0].currency).toBe("USD");
+    expect((await new GoalsRepository(env.DB, ownerId).list(domain)).length).toBe(1);
+    expect((await new GoalsRepository(env.DB, ownerId).list(domain))[0].currency).toBe("USD");
 
     const page = await put({
       goal_type: "page",
@@ -118,7 +161,7 @@ describe("Plausible Sites API", () => {
       currency: "USD",
     });
     expect(page.status).toBe(200);
-    const pageGoal = (await new GoalsRepository(env.DB).list(domain)).find(
+    const pageGoal = (await new GoalsRepository(env.DB, ownerId).list(domain)).find(
       (g) => g.name === "thanks",
     );
     expect(pageGoal?.currency).toBeNull();

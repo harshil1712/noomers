@@ -1,11 +1,9 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { z } from "zod";
+import { readJsonBody } from "../lib/json-body";
 import { requireAPIKey } from "../api/auth";
-import {
-  SitesRepository,
-  siteResponse,
-  type TrackerScriptConfiguration,
-} from "../sites/repository";
+import { SitesRepository, siteResponse } from "../sites/repository";
 import { validateTeamId, SINGLE_ORGANIZATION } from "../sites/team";
 import { deleteSite } from "../sites/service";
 import { GoalsRepository, type Goal, type GoalType } from "../goals/repository";
@@ -14,6 +12,13 @@ import { CustomPropertiesRepository } from "../custom-properties/repository";
 type C = Context<{ Bindings: Env }>;
 
 const sites = new Hono<{ Bindings: Env }>();
+
+const siteBody = z.strictObject({
+  domain: z.string().optional(),
+  timezone: z.string().optional(),
+  tracker_script_configuration: z.record(z.string(), z.unknown()).optional(),
+});
+const createSiteBody = siteBody.extend({ team_id: z.string().optional() });
 
 function notImplemented() {
   return Response.json({ error: "Not Implemented" }, { status: 501 });
@@ -31,8 +36,8 @@ function badRequest(message: string) {
   return Response.json({ error: message }, { status: 400 });
 }
 
-async function requireSite(database: D1Database, siteId: string) {
-  return siteId ? new SitesRepository(database).get(siteId) : null;
+async function requireSite(database: D1Database, siteId: string, ownerId: string) {
+  return siteId ? new SitesRepository(database).get(siteId, ownerId) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -40,12 +45,13 @@ async function requireSite(database: D1Database, siteId: string) {
 // ---------------------------------------------------------------------------
 
 export async function listSites(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
   try {
     const url = new URL(c.req.url);
     validateTeamId(url.searchParams.get("team_id"));
     const result = await new SitesRepository(c.env.DB).list({
+      ownerId: auth.ownerId,
       after: url.searchParams.get("after") || undefined,
       before: url.searchParams.get("before") || undefined,
       limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
@@ -64,18 +70,15 @@ export async function listSites(c: C) {
 }
 
 export async function createSite(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
   try {
-    const input = (await c.req.raw.json()) as {
-      domain?: string;
-      timezone?: string;
-      tracker_script_configuration?: Partial<TrackerScriptConfiguration>;
-      team_id?: string;
-    };
+    const input = await readJsonBody(c.req.raw, createSiteBody);
+    if (input instanceof Response) return input;
     validateTeamId(input.team_id);
     const site = await new SitesRepository(c.env.DB).create({
       domain: input.domain || "",
+      ownerId: auth.ownerId,
       timezone: input.timezone,
       trackerScriptConfiguration: input.tracker_script_configuration,
     });
@@ -86,20 +89,19 @@ export async function createSite(c: C) {
 }
 
 export async function getSite(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
-  const site = await new SitesRepository(c.env.DB).get(c.req.param("site_id") || "");
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
+  const site = await new SitesRepository(c.env.DB).get(c.req.param("site_id") || "", auth.ownerId);
   return site ? Response.json(siteResponse(site)) : notFound();
 }
 
 export async function mutateSite(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
   const request = c.req.raw;
-  const repository = new SitesRepository(c.env.DB);
   if (request.method === "DELETE") {
     const siteId = c.req.param("site_id") || "";
-    const result = await deleteSite(c.env, siteId);
+    const result = await deleteSite(c.env, siteId, auth.ownerId);
     if (!result.deleted) return notFound();
     if (result.purgeFailed) {
       return Response.json(
@@ -116,16 +118,17 @@ export async function mutateSite(c: C) {
     return methodNotAllowed();
   }
   try {
-    const input = (await request.json()) as {
-      domain?: string;
-      timezone?: string;
-      tracker_script_configuration?: Partial<TrackerScriptConfiguration>;
-    };
-    const site = await repository.update(c.req.param("site_id") || "", {
-      domain: input.domain,
-      timezone: input.timezone,
-      trackerScriptConfiguration: input.tracker_script_configuration,
-    });
+    const input = await readJsonBody(request, siteBody);
+    if (input instanceof Response) return input;
+    const site = await new SitesRepository(c.env.DB).update(
+      c.req.param("site_id") || "",
+      auth.ownerId,
+      {
+        domain: input.domain,
+        timezone: input.timezone,
+        trackerScriptConfiguration: input.tracker_script_configuration,
+      },
+    );
     return site ? Response.json(siteResponse(site)) : notFound();
   } catch (error) {
     return badRequest(error instanceof Error ? error.message : "Invalid request");
@@ -149,11 +152,11 @@ function goalResponse(goal: Goal) {
 }
 
 export async function listGoals(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
   const url = new URL(c.req.url);
   const siteId = url.searchParams.get("site_id") || "";
-  const site = await requireSite(c.env.DB, siteId);
+  const site = await requireSite(c.env.DB, siteId, auth.ownerId);
   if (!site) {
     return notFound();
   }
@@ -161,7 +164,7 @@ export async function listGoals(c: C) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
     return Response.json({ error: "limit must be between 1 and 100." }, { status: 400 });
   }
-  const goals = await new GoalsRepository(c.env.DB).list(site.domain);
+  const goals = await new GoalsRepository(c.env.DB, auth.ownerId).list(site.domain);
   const after = url.searchParams.get("after");
   const before = url.searchParams.get("before");
   if (after && before) {
@@ -184,8 +187,8 @@ export async function listGoals(c: C) {
 }
 
 export async function createGoal(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
   try {
     const input = (await c.req.raw.json()) as {
       site_id?: string;
@@ -197,7 +200,7 @@ export async function createGoal(c: C) {
       currency?: string;
     };
     const siteId = input.site_id || "";
-    const site = await requireSite(c.env.DB, siteId);
+    const site = await requireSite(c.env.DB, siteId, auth.ownerId);
     if (!site) {
       return notFound();
     }
@@ -209,7 +212,7 @@ export async function createGoal(c: C) {
     const value = type === "event" ? input.event_name : input.page_path;
     if (!value)
       throw new Error(type === "event" ? "event_name is required." : "page_path is required.");
-    const repository = new GoalsRepository(c.env.DB);
+    const repository = new GoalsRepository(c.env.DB, auth.ownerId);
     const customProps = input.custom_props || {};
     const existing = (await repository.list(canonicalSiteId)).find(
       (goal) =>
@@ -220,9 +223,9 @@ export async function createGoal(c: C) {
             Object.fromEntries(Object.entries(customProps).sort(([a], [b]) => a.localeCompare(b))),
           ),
     );
-    const goal =
-      existing ||
-      (await repository.create({
+    let goal: Goal | null = existing ?? null;
+    if (!goal) {
+      goal = await repository.create({
         siteId: canonicalSiteId,
         type,
         value,
@@ -230,7 +233,9 @@ export async function createGoal(c: C) {
           input.display_name?.trim() || (type === "event" ? value.trim() : `Visit ${value.trim()}`),
         customProps,
         currency: input.currency,
-      }));
+      });
+    }
+    if (!goal) return notFound();
     return Response.json({ domain: canonicalSiteId, ...goalResponse(goal) });
   } catch (error) {
     return badRequest(error instanceof Error ? error.message : "Invalid request");
@@ -238,16 +243,16 @@ export async function createGoal(c: C) {
 }
 
 export async function deleteGoal(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
   try {
     const input = (await c.req.raw.json()) as { site_id?: string };
     const siteId = input.site_id || "";
-    const site = siteId ? await new SitesRepository(c.env.DB).get(siteId) : null;
+    const site = await requireSite(c.env.DB, siteId, auth.ownerId);
     if (!site) {
       return notFound();
     }
-    const deleted = await new GoalsRepository(c.env.DB).delete(
+    const deleted = await new GoalsRepository(c.env.DB, auth.ownerId).delete(
       site.domain,
       c.req.param("goal_id") || "",
     );
@@ -263,35 +268,43 @@ export async function deleteGoal(c: C) {
 // /api/v1/sites/custom-props
 // ---------------------------------------------------------------------------
 
-async function siteFromInput(database: D1Database, siteId: string | File | null) {
+async function siteFromInput(database: D1Database, siteId: string | File | null, ownerId: string) {
   if (siteId === null || siteId instanceof File || !siteId) return null;
-  return new SitesRepository(database).get(siteId);
+  return new SitesRepository(database).get(siteId, ownerId);
 }
 
 export async function listCustomProps(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
 
-  const site = await siteFromInput(c.env.DB, new URL(c.req.url).searchParams.get("site_id"));
+  const site = await siteFromInput(
+    c.env.DB,
+    new URL(c.req.url).searchParams.get("site_id"),
+    auth.ownerId,
+  );
   if (!site) return notFound();
 
-  const properties = await new CustomPropertiesRepository(c.env.DB).list(site.domain);
+  const properties = await new CustomPropertiesRepository(c.env.DB, auth.ownerId).list(site.domain);
   return Response.json({
     custom_properties: properties.map((property) => ({ property })),
   });
 }
 
 export async function createCustomProp(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
 
   try {
     const input = await c.req.raw.formData();
-    const site = await siteFromInput(c.env.DB, input.get("site_id"));
+    const site = await siteFromInput(c.env.DB, input.get("site_id"), auth.ownerId);
     if (!site) return notFound();
     const property = input.get("property");
     if (property === null || property instanceof File) throw new Error("property is required.");
-    const created = await new CustomPropertiesRepository(c.env.DB).create(site.domain, property);
+    const created = await new CustomPropertiesRepository(c.env.DB, auth.ownerId).create(
+      site.domain,
+      property,
+    );
+    if (created === null) return notFound();
     return Response.json({ created });
   } catch (error) {
     return badRequest(error instanceof Error ? error.message : "Invalid request");
@@ -299,14 +312,14 @@ export async function createCustomProp(c: C) {
 }
 
 export async function deleteCustomProp(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
 
   try {
     const input = await c.req.raw.formData();
-    const site = await siteFromInput(c.env.DB, input.get("site_id"));
+    const site = await siteFromInput(c.env.DB, input.get("site_id"), auth.ownerId);
     if (!site) return notFound();
-    const deleted = await new CustomPropertiesRepository(c.env.DB).delete(
+    const deleted = await new CustomPropertiesRepository(c.env.DB, auth.ownerId).delete(
       site.domain,
       c.req.param("property") || "",
     );
@@ -321,8 +334,8 @@ export async function deleteCustomProp(c: C) {
 // ---------------------------------------------------------------------------
 
 export async function listTeams(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
 
   return Response.json({
     teams: [SINGLE_ORGANIZATION],
@@ -332,8 +345,8 @@ export async function listTeams(c: C) {
 
 /** guests / shared-links: authenticated 501 (or 405 for other methods). */
 export async function deferredResource(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
   const method = c.req.method;
   if (method === "GET" || method === "PUT" || method === "DELETE") {
     return notImplemented();
@@ -343,8 +356,8 @@ export async function deferredResource(c: C) {
 
 /** guests/:email — action-only resource: 501 on DELETE, 405 otherwise. */
 export async function deferredGuest(c: C) {
-  const unauthorized = await requireAPIKey(c.req.raw, c.env, "sites");
-  if (unauthorized) return unauthorized;
+  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  if (auth instanceof Response) return auth;
   if (c.req.method === "DELETE") {
     return notImplemented();
   }

@@ -23,7 +23,3 @@ export function authorizeDashboard(user: SessionUser | null): AuthzResult {
   }
   return { ok: true, user };
 }
-
-export function authorizeSite(user: SessionUser | null, _siteKey: string): AuthzResult {
-  return authorizeDashboard(user);
-}
