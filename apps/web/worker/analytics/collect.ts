@@ -10,7 +10,11 @@ import { shouldDropForeignHost } from "./hostname";
 import { hasServerEventsToken } from "./server-token";
 import { maskBrowserVersion } from "../lib/utils";
 import { getDailyVisitorSalt } from "./visitor-salt";
-import { SitesRepository, type SiteCollectionStatus } from "../sites/repository";
+import {
+  SitesRepository,
+  type SiteCollectionStatus,
+  type SiteIdentityMode,
+} from "../sites/repository";
 
 export interface SiteEventsStub {
   record(event: DurableEvent): Promise<void>;
@@ -29,15 +33,15 @@ export type CollectEnv = Partial<
 export async function getSiteCollectionStatus(
   env: CollectEnv,
   siteId: string,
+  mode: SiteIdentityMode = "domain",
 ): Promise<SiteCollectionStatus | { status: "error" }> {
   if (!env.DB) return { status: "error" };
   try {
-    return await new SitesRepository(env.DB).collectionStatus(siteId);
+    return await new SitesRepository(env.DB, mode).collectionStatus(siteId);
   } catch (error) {
     console.error(
       JSON.stringify({
         message: "site collection status lookup failed",
-        siteId,
         error: error instanceof Error ? error.message : String(error),
       }),
     );
@@ -663,6 +667,7 @@ export async function collectRequestHandler(
   request: Request,
   env: CollectEnv,
   extra: Record<string, string> = {}, // extra request properties (i.e. Cloudflare properties)
+  mode: SiteIdentityMode = "domain",
 ) {
   const body = request.method === "POST" ? await readCollectBody(request) : "";
   if (body === null) {
@@ -687,7 +692,7 @@ export async function collectRequestHandler(
   if (limited && !limited.success) {
     return new Response("Rate limit exceeded", { status: 429 });
   }
-  const collectionStatus = await getSiteCollectionStatus(env, siteId);
+  const collectionStatus = await getSiteCollectionStatus(env, siteId, mode);
   const statusResponse = collectionStatusResponse(collectionStatus);
   if (statusResponse) {
     return statusResponse;
@@ -705,7 +710,7 @@ export async function collectRequestHandler(
     return trackingPixelResponse({ dropped: true });
   }
 
-  if (!trusted && shouldDropForeignHost(request, params.h ?? "", siteId)) {
+  if (!trusted && shouldDropForeignHost(request, params.h ?? "", collectionStatus.domain)) {
     return trackingPixelResponse({ dropped: true });
   }
 

@@ -15,5 +15,8 @@ describe("GET /api/health/ready", () => {
       status: "ready",
       checks: { d1: { ok: true } },
     });
+    // CI's rollback guard reads this marker from the pre-deploy Worker.
+    expect(response.headers.get("x-noomers-registry")).toBe("0010");
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });

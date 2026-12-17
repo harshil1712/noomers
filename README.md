@@ -70,6 +70,13 @@ After deploy, `tracker.js` is served from `https://app.<your-domain>/tracker.js`
 <script defer src="https://app.<your-domain>/tracker.js" data-site-id="example.com"></script>
 ```
 
+By default `data-site-id` is the site's registered domain (mode `domain`). A
+hosted deployment can instead onboard by the per-site public tracker ID:
+`createApp({ siteIdentityMode: "tracker_id" })` resolves `data-site-id` against
+`sites.tracker_id`, allows different owners to register the same domain, and
+scopes the dashboard snippet field (`snippetSiteId`) accordingly. The two
+modes are exclusive — never both.
+
 Server-side tracking is available through `@noomers/tracker`'s server entry. Leave `SERVER_EVENTS_TOKEN` unset on shared installations: it grants trusted ingestion for every site.
 
 `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.

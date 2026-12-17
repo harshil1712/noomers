@@ -1,9 +1,13 @@
 import { collectRequestHandler, handleCacheHeaders } from "../analytics/collect";
+import type { SiteIdentityMode } from "../sites/repository";
 import type { Context } from "hono";
 
 // A client disconnect must not cancel ingest: register the whole handler
 // synchronously on entry — the inner awaits happen after registration.
-function surviveDisconnect(c: Context<{ Bindings: Env }>, response: Promise<Response>) {
+function surviveDisconnect(
+  c: Context<{ Bindings: Env; Variables: { siteIdentityMode: SiteIdentityMode } }>,
+  response: Promise<Response>,
+) {
   c.executionCtx.waitUntil(response.catch(() => {}));
   return response;
 }
@@ -13,10 +17,17 @@ export type CacheLoaderBody = {
 };
 
 /** Native tracker endpoint — own CORS/status behavior lives in collect.ts. */
-export function handleCollect(c: Context<{ Bindings: Env }>) {
+export function handleCollect(
+  c: Context<{ Bindings: Env; Variables: { siteIdentityMode: SiteIdentityMode } }>,
+) {
   return surviveDisconnect(
     c,
-    collectRequestHandler(c.req.raw, c.env, c.req.raw.cf as Record<string, string>),
+    collectRequestHandler(
+      c.req.raw,
+      c.env,
+      c.req.raw.cf as Record<string, string>,
+      c.get("siteIdentityMode"),
+    ),
   );
 }
 

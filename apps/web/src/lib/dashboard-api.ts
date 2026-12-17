@@ -123,9 +123,12 @@ function params(q: DashboardQuery, extra?: Record<string, string>) {
 
 export const dashboardApi = {
   sites: () =>
-    get<{ sites: string[]; details: { domain: string; timezone: string }[] }>(`${DASH}/sites`, {}),
+    get<{
+      sites: string[];
+      details: { domain: string; timezone: string; snippetSiteId?: string }[];
+    }>(`${DASH}/sites`, {}),
   createSite: (domain: string, timezone?: string) =>
-    post<{ domain: string; timezone: string; trackerId: string }>(
+    post<{ domain: string; timezone: string; trackerId: string; snippetSiteId?: string }>(
       `${DASH}/sites`,
       timezone ? { domain, timezone } : { domain },
     ),

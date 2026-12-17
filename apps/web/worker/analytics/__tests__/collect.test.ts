@@ -15,7 +15,12 @@ const ACTIVE_SITE_KEY = "storage-key-0000-0000-0000-000000000001";
 const activeSitesDatabase = {
   prepare: vi.fn(() => ({
     bind: vi.fn().mockReturnThis(),
-    first: vi.fn().mockResolvedValue({ status: "active", site_key: ACTIVE_SITE_KEY }),
+    first: vi.fn().mockResolvedValue({
+      tombstoned: 0,
+      site_key: ACTIVE_SITE_KEY,
+      domain: "example.com",
+      matches: 1,
+    }),
   })),
   batch: vi
     .fn()
@@ -81,7 +86,7 @@ describe("collectRequestHandler", () => {
   test("rejects tombstoned sites before recording an event", async () => {
     const statement = {
       bind: vi.fn().mockReturnThis(),
-      first: vi.fn().mockResolvedValue({ status: "deleted" }),
+      first: vi.fn().mockResolvedValue({ tombstoned: 1, site_key: null, domain: null, matches: 0 }),
     };
     const env = {
       SITE_EVENTS: siteEventsNamespace,
@@ -96,7 +101,7 @@ describe("collectRequestHandler", () => {
   });
 
   test.each([
-    ["unprovisioned sites", { status: "unknown" }, 404],
+    ["unprovisioned sites", { tombstoned: 0, site_key: null, domain: null, matches: 0 }, 404],
     ["D1 failures", new Error("D1 unavailable"), 503],
   ])("rejects %s before recording an event", async (_, result, expectedStatus) => {
     const first =
@@ -767,7 +772,12 @@ describe("collectRequestHandler", () => {
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
-          first: vi.fn().mockResolvedValue({ status: "active", site_key: ACTIVE_SITE_KEY }),
+          first: vi.fn().mockResolvedValue({
+            tombstoned: 0,
+            site_key: ACTIVE_SITE_KEY,
+            domain: "example.com",
+            matches: 1,
+          }),
         })),
         batch: vi.fn().mockRejectedValue(new Error("D1 offline")),
       },
@@ -822,7 +832,7 @@ describe("collectRequestHandler", () => {
             .mockResolvedValue(
               sql.includes("visitor_salts")
                 ? { salt: "warm-salt" }
-                : { status: "active", site_key: ACTIVE_SITE_KEY },
+                : { tombstoned: 0, site_key: ACTIVE_SITE_KEY, domain: "example.com", matches: 1 },
             ),
         })),
         batch: vi.fn(),
@@ -1234,7 +1244,12 @@ describe("hostname allowlist", () => {
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
-          first: vi.fn(async () => ({ status: "active", site_key: ACTIVE_SITE_KEY })),
+          first: vi.fn(async () => ({
+            tombstoned: 0,
+            site_key: ACTIVE_SITE_KEY,
+            domain: "example.com",
+            matches: 1,
+          })),
         })),
         batch: vi
           .fn()

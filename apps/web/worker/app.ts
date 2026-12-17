@@ -14,6 +14,7 @@ import { sitesApi } from "./routes/v1-sites";
 import { handleStatsQuery, queryMethodNotAllowed } from "./routes/stats-query";
 import { sessionAnalyticsFactory } from "./lib/context";
 import * as dashboard from "./routes/dashboard";
+import type { SiteIdentityMode } from "./sites/repository";
 
 // Security headers + SPA CSP apply only to the auth/app surface. Analytics
 // endpoints (/collect, /api/v1, tracker scripts, cache, favicon,
@@ -23,10 +24,22 @@ const SECURED_PREFIXES = ["/api/auth/", "/api/public-config"];
 
 type AppOptions = {
   additionalRoutes?: Hono<{ Bindings: Env }>;
+  siteIdentityMode?: SiteIdentityMode;
 };
 
 export function createApp(options: AppOptions = {}) {
-  const app = new Hono<{ Bindings: Env }>();
+  const siteIdentityMode = options.siteIdentityMode ?? "domain";
+  const app = new Hono<{
+    Bindings: Env;
+    Variables: { siteIdentityMode: SiteIdentityMode };
+  }>();
+
+  // Trusted deployment knob only — never request input. Routed sub-apps read
+  // it from the shared context as `siteIdentityMode`.
+  app.use("*", async (c, next) => {
+    c.set("siteIdentityMode", siteIdentityMode);
+    await next();
+  });
 
   // Request id first — the error handler and every route can read it.
   // limitLength: 0 forces generation — a client-supplied id is never trusted.

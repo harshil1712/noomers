@@ -26,9 +26,13 @@ export async function createDashboardSite(c: Ctx, request: Request) {
   const body = await readJsonBody(request, createBody);
   if (body instanceof Response) return body;
   try {
-    const site = await new SitesRepository(c.env.DB).create({ ...body, ownerId: c.user.id });
+    const site = await new SitesRepository(c.env.DB, c.siteIdentityMode).create({
+      ...body,
+      ownerId: c.user.id,
+    });
+    const result = { domain: site.domain, timezone: site.timezone, trackerId: site.trackerId };
     return Response.json(
-      { domain: site.domain, timezone: site.timezone, trackerId: site.trackerId },
+      c.siteIdentityMode === "tracker_id" ? { ...result, snippetSiteId: site.trackerId } : result,
       { status: 201 },
     );
   } catch (error) {

@@ -25,7 +25,12 @@ describe("collect endpoint", () => {
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
-          first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
+          first: vi.fn().mockResolvedValue({
+            tombstoned: 0,
+            site_key: SITE_KEY,
+            domain: "example.com",
+            matches: 1,
+          }),
         })),
         batch: vi
           .fn()
@@ -244,7 +249,12 @@ describe("page hostname normalization", () => {
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
-        first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
+        first: vi.fn().mockResolvedValue({
+          tombstoned: 0,
+          site_key: SITE_KEY,
+          domain: "example.com",
+          matches: 1,
+        }),
       })),
       batch: vi
         .fn()
@@ -320,7 +330,12 @@ describe("waitUntil registration at route entry", () => {
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
-        first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
+        first: vi.fn().mockResolvedValue({
+          tombstoned: 0,
+          site_key: SITE_KEY,
+          domain: "example.com",
+          matches: 1,
+        }),
       })),
       batch: vi
         .fn()
@@ -336,6 +351,7 @@ describe("waitUntil registration at route entry", () => {
     const c = {
       req: { raw: request, header: () => null },
       env,
+      get: () => "domain",
       executionCtx: { waitUntil: (p: Promise<unknown>) => waitUntilCalls.push(p) },
     } as never;
     return { c, waitUntilCalls };

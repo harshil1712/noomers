@@ -33,6 +33,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DOMAIN: ${{ steps.cfg.outputs.domain }}
         run: |
           set +e
           for w in noomers-web noomers-site; do
@@ -40,6 +41,10 @@ jobs:
             echo "VER_${w//-/_}=$v" >> "$GITHUB_ENV"
             echo "$w live version: ${v:-<none>}"
           done
+          # A Worker-only rollback cannot undo an incompatible D1 migration.
+          if registry=$(curl -fsS --max-time 10 -o /dev/null -w '%header{x-noomers-registry}' "https://app.$DOMAIN/api/health/ready") && [ "$registry" = '0010' ]; then
+            echo 'WEB_ROLLBACK_COMPATIBLE=true' >> "$GITHUB_ENV"
+          fi
       - name: Deploy prod
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -80,6 +85,8 @@ jobs:
               echo "$w: unchanged (${cur:-none}) — skipped"
             elif [ -z "$prev" ]; then
               echo "$w: FAILED — no recorded version to roll back to (live: ${cur:-none})"
+            elif [ "$w" = noomers-web ] && [ "${WEB_ROLLBACK_COMPATIBLE:-}" != true ]; then
+              echo '::error::Web rollback skipped: previous Worker not proven compatible with D1 registry 0010. Keep writers stopped and follow docs/deploy.md.'
             elif npx wrangler rollback "$prev" --name "$w" -m "smoke failed: run $GITHUB_RUN_ID" -y; then
               echo "$w: rolled back to $prev"
             else

@@ -293,6 +293,42 @@ test("adding the first site leads to its tracking snippet", async ({ page }) => 
   await expect(dialog).toContainText(domain);
 });
 
+test("the tracking dialog renders the tracker-mode snippet id", async ({ page }) => {
+  await serveApp(page, true);
+  await page.route(
+    (url) => url.pathname === "/api/dashboard/sites",
+    (route) =>
+      route.fulfill({
+        json: {
+          sites: [domain],
+          details: [
+            {
+              domain,
+              timezone: "UTC",
+              snippetSiteId: "9f4c8a2e-1b7d-4e6f-9a3c-5d2e8f0b1c47",
+            },
+          ],
+        },
+      }),
+  );
+  await page.goto(`/dashboard?site=${domain}`);
+  await page.getByRole("button", { name: "Tracking code" }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    'data-site-id="9f4c8a2e-1b7d-4e6f-9a3c-5d2e8f0b1c47"',
+  );
+});
+
+test("a failed sites list shows the error and hides the tracking code", async ({ page }) => {
+  await serveApp(page, true);
+  await page.route(
+    (url) => url.pathname === "/api/dashboard/sites",
+    (route) => route.fulfill({ status: 503, json: { error: "unavailable" } }),
+  );
+  await page.goto(`/dashboard?site=${domain}`);
+  await expect(page.getByText("Couldn't load your sites")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tracking code" })).toHaveCount(0);
+});
+
 test("settings validates credentials and creates and revokes a key", async ({ page }) => {
   await serveApp(page, true);
   let created = false;

@@ -28,15 +28,22 @@ interface SiteRow {
   tracker_script_configuration: string;
 }
 
+export type SiteIdentityMode = "domain" | "tracker_id";
+
 export type SiteCollectionStatus =
-  | { status: "active"; siteKey: string }
+  | { status: "active"; siteKey: string; domain: string }
   | { status: "deleted" }
   | { status: "unknown" };
 
 interface SiteCollectionStatusRow {
-  status: "active" | "deleted" | "unknown";
+  tombstoned: number;
   site_key: string | null;
+  domain: string | null;
+  matches?: number;
 }
+
+export class SiteLimitError extends Error {}
+export class SiteConflictError extends Error {}
 
 const DEFAULT_TRACKER_CONFIGURATION: TrackerScriptConfiguration = {
   installation_type: null,
@@ -117,7 +124,10 @@ function toSite(row: SiteRow): Site {
 }
 
 export class SitesRepository {
-  constructor(private database: D1Database) {}
+  constructor(
+    private database: D1Database,
+    private mode: SiteIdentityMode = "domain",
+  ) {}
 
   private owner(ownerId: string): string {
     const owner = ownerId.trim();
@@ -139,7 +149,7 @@ export class SitesRepository {
                     COALESCE((
                         SELECT json_group_array(property) FROM (
                             SELECT property FROM custom_properties
-                            WHERE site_id = sites.domain ORDER BY property
+                            WHERE site_id = sites.site_key ORDER BY property
                         )
                     ), '[]') AS custom_properties
                  FROM sites WHERE domain = ? AND owner_id = ?`,
@@ -149,36 +159,45 @@ export class SitesRepository {
     return row ? toSite(row) : null;
   }
 
-  async collectionStatus(domain: string): Promise<SiteCollectionStatus> {
+  /** Collection-time identity lookup. One selector column only — never a
+   * dual domain/tracker fallback. Tombstones win on the same selector. */
+  async collectionStatus(sid: string): Promise<SiteCollectionStatus> {
+    if (this.mode === "tracker_id") {
+      if (!sid || sid !== sid.trim() || sid.length > 64) return { status: "unknown" };
+      const row = await this.database
+        .prepare(
+          `SELECT
+                      EXISTS(SELECT 1 FROM site_tombstones WHERE tracker_id = ?1) AS tombstoned,
+                      (SELECT site_key FROM sites WHERE tracker_id = ?1) AS site_key,
+                      (SELECT domain FROM sites WHERE tracker_id = ?1) AS domain`,
+        )
+        .bind(sid)
+        .first<SiteCollectionStatusRow>();
+      if (row?.tombstoned) return { status: "deleted" };
+      if (!row || !row.site_key || !row.domain) return { status: "unknown" };
+      return { status: "active", siteKey: row.site_key, domain: row.domain };
+    }
     let normalized: string;
     try {
-      normalized = normalizeDomain(domain);
+      normalized = normalizeDomain(sid);
     } catch {
       return { status: "unknown" };
     }
     const row = await this.database
       .prepare(
         `SELECT
-                    CASE
-                        WHEN EXISTS (SELECT 1 FROM site_tombstones WHERE domain = ?1) THEN 'deleted'
-                        WHEN site_key IS NOT NULL THEN 'active'
-                        ELSE 'unknown'
-                    END AS status,
-                    site_key
-                 FROM (SELECT (SELECT site_key FROM sites WHERE domain = ?1) AS site_key)`,
+                    EXISTS(SELECT 1 FROM site_tombstones WHERE domain = ?1) AS tombstoned,
+                    (SELECT site_key FROM sites WHERE domain = ?1) AS site_key,
+                    (SELECT domain FROM sites WHERE domain = ?1) AS domain,
+                    (SELECT COUNT(*) FROM sites WHERE domain = ?1) AS matches`,
       )
       .bind(normalized)
       .first<SiteCollectionStatusRow>();
-    if (!row || row.status === "unknown") {
+    if (row?.tombstoned) return { status: "deleted" };
+    if (!row || row.matches !== 1 || !row.site_key || !row.domain) {
       return { status: "unknown" };
     }
-    if (row.status === "deleted") {
-      return { status: "deleted" };
-    }
-    if (row.status !== "active" || !row.site_key) {
-      return { status: "unknown" };
-    }
-    return { status: "active", siteKey: row.site_key };
+    return { status: "active", siteKey: row.site_key, domain: row.domain };
   }
 
   async list(input: { ownerId: string; after?: string; before?: string; limit?: number }) {
@@ -198,7 +217,7 @@ export class SitesRepository {
                 COALESCE((
                     SELECT json_group_array(property) FROM (
                         SELECT property FROM custom_properties
-                        WHERE site_id = sites.domain ORDER BY property
+                        WHERE site_id = sites.site_key ORDER BY property
                     )
                 ), '[]') AS custom_properties
              FROM sites
@@ -234,8 +253,16 @@ export class SitesRepository {
     ownerId: string;
     timezone?: string;
     trackerScriptConfiguration?: Partial<TrackerScriptConfiguration>;
+    maxOwnedSites?: number;
   }): Promise<Site> {
     const owner = this.owner(input.ownerId);
+    let cap: number | null = null;
+    if (input.maxOwnedSites !== undefined) {
+      if (!Number.isSafeInteger(input.maxOwnedSites) || input.maxOwnedSites <= 0) {
+        throw new Error("maxOwnedSites must be a positive safe integer.");
+      }
+      cap = input.maxOwnedSites;
+    }
     const site: Site = {
       domain: normalizeDomain(input.domain),
       siteKey: crypto.randomUUID(),
@@ -251,7 +278,9 @@ export class SitesRepository {
       .prepare(
         `INSERT INTO sites (domain, site_key, tracker_id, timezone, tracker_script_configuration, owner_id)
                  SELECT ?1, ?2, ?3, ?4, ?5, ?6
-                 WHERE NOT EXISTS (SELECT 1 FROM site_tombstones WHERE domain = ?1)`,
+                 WHERE NOT EXISTS (SELECT 1 FROM site_tombstones WHERE domain = ?1 AND (?7 = 'domain' OR owner_id = ?6))
+                   AND NOT EXISTS (SELECT 1 FROM sites WHERE domain = ?1 AND (?7 = 'domain' OR owner_id = ?6))
+                   AND (?8 IS NULL OR (SELECT COUNT(*) FROM sites WHERE owner_id = ?6) < ?8)`,
       )
       .bind(
         site.domain,
@@ -260,19 +289,39 @@ export class SitesRepository {
         site.timezone,
         JSON.stringify(site.trackerScriptConfiguration),
         owner,
+        this.mode,
+        cap,
       )
       .run()
       .catch((error: unknown) => {
         if (
           error instanceof Error &&
-          error.message.includes("UNIQUE constraint failed: sites.domain")
+          error.message.includes("UNIQUE constraint failed: sites.owner_id, sites.domain")
         ) {
-          throw new Error("This domain is already registered.");
+          throw new SiteConflictError("This domain is already registered.");
         }
         throw error;
       });
     if (result.meta.changes === 0) {
-      throw new Error("A deleted domain cannot be registered again.");
+      const state = await this.database
+        .prepare(
+          `SELECT
+                      EXISTS(SELECT 1 FROM site_tombstones WHERE domain = ?1 AND (?2 = 'domain' OR owner_id = ?3)) AS tombstoned,
+                      EXISTS(SELECT 1 FROM sites WHERE domain = ?1 AND (?2 = 'domain' OR owner_id = ?3)) AS existing,
+                      (SELECT COUNT(*) FROM sites WHERE owner_id = ?3) AS owned`,
+        )
+        .bind(site.domain, this.mode, owner)
+        .first<{ tombstoned: number; existing: number; owned: number }>();
+      if (state?.existing) {
+        throw new SiteConflictError("This domain is already registered.");
+      }
+      if (state?.tombstoned) {
+        throw new SiteConflictError("A deleted domain cannot be registered again.");
+      }
+      if (cap !== null && state && state.owned >= cap) {
+        throw new SiteLimitError("This account has reached its site limit.");
+      }
+      throw new SiteConflictError("This domain is already registered.");
     }
     return site;
   }
@@ -332,27 +381,21 @@ export class SitesRepository {
     const results = await this.database.batch<{ site_key?: string }>([
       this.database
         .prepare(
-          `INSERT OR IGNORE INTO site_tombstones (domain, site_key, deleted_at)
-                     SELECT domain, site_key, ? FROM sites WHERE domain = ? AND owner_id = ?`,
+          `INSERT INTO site_tombstones (domain, site_key, tracker_id, owner_id, deleted_at)
+                     SELECT domain, site_key, tracker_id, owner_id, ? FROM sites WHERE domain = ? AND owner_id = ?`,
         )
         .bind(requestedAt, normalized, owner),
       this.database
         .prepare(
-          `DELETE FROM goals WHERE site_id = ?1 AND EXISTS
-                     (SELECT 1 FROM sites WHERE domain = ?1 AND owner_id = ?2)`,
-        )
-        .bind(normalized, owner),
-      this.database
-        .prepare(
-          `DELETE FROM custom_properties WHERE site_id = ?1 AND EXISTS
-                     (SELECT 1 FROM sites WHERE domain = ?1 AND owner_id = ?2)`,
+          `DELETE FROM goals WHERE site_id =
+                     (SELECT site_key FROM sites WHERE domain = ?1 AND owner_id = ?2)`,
         )
         .bind(normalized, owner),
       this.database
         .prepare("DELETE FROM sites WHERE domain = ? AND owner_id = ? RETURNING site_key")
         .bind(normalized, owner),
     ]);
-    return results[3].results[0]?.site_key ?? null;
+    return results[2].results[0]?.site_key ?? null;
   }
 }
 

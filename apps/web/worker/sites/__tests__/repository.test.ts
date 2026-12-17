@@ -40,6 +40,8 @@ describe("SitesRepository", () => {
       "Europe/London",
       JSON.stringify(site.trackerScriptConfiguration),
       "owner-1",
+      "domain",
+      null,
     );
     const response = siteResponse(site);
     expect(response).toMatchObject({
@@ -87,17 +89,33 @@ describe("SitesRepository", () => {
   });
 
   test("reports active collection status with its site_key", async () => {
-    first.mockResolvedValue({ status: "active", site_key: "key-1" });
+    first.mockResolvedValue({
+      tombstoned: 0,
+      site_key: "key-1",
+      domain: "example.com",
+      matches: 1,
+    });
     await expect(repository.collectionStatus("EXAMPLE.COM")).resolves.toEqual({
       status: "active",
       siteKey: "key-1",
+      domain: "example.com",
     });
     expect(bind).toHaveBeenCalledWith("example.com");
   });
 
-  test.each(["deleted", "unknown"] as const)("reports %s collection status", async (status) => {
-    first.mockResolvedValue({ status, site_key: null });
-    await expect(repository.collectionStatus("EXAMPLE.COM")).resolves.toEqual({ status });
+  test.each([
+    ["deleted", { tombstoned: 1, site_key: null, domain: "example.com", matches: 0 }],
+    ["unknown", { tombstoned: 0, site_key: null, domain: null, matches: 0 }, { status: "unknown" }],
+    [
+      "ambiguous",
+      { tombstoned: 0, site_key: "key-1", domain: "example.com", matches: 2 },
+      { status: "unknown" },
+    ],
+  ])("reports %s collection status", async (_name, row, expected) => {
+    first.mockResolvedValue(row);
+    await expect(repository.collectionStatus("EXAMPLE.COM")).resolves.toEqual(
+      expected ?? { status: _name },
+    );
     expect(bind).toHaveBeenCalledWith("example.com");
   });
 
@@ -109,9 +127,8 @@ describe("SitesRepository", () => {
   });
 
   test("rows with a null site_key resolve as unknown, never active", async () => {
-    // The CASE in collectionStatus() only yields 'active' when site_key IS NOT
-    // NULL, so a null site_key can never reach the active branch.
-    first.mockResolvedValue({ status: "unknown", site_key: null });
+    // A site row without a site_key can never reach the active branch.
+    first.mockResolvedValue({ tombstoned: 0, site_key: null, domain: "example.com", matches: 1 });
     await expect(repository.collectionStatus("example.com")).resolves.toEqual({
       status: "unknown",
     });
@@ -223,24 +240,42 @@ describe("SitesRepository", () => {
 
   test("prevents deleted domains from being registered again", async () => {
     run.mockResolvedValueOnce({ meta: { changes: 0 } });
+    first.mockResolvedValueOnce({ tombstoned: 1, existing: 0, owned: 0 });
 
     await expect(repository.create({ domain: "example.com", ownerId: "owner-1" })).rejects.toThrow(
       "cannot be registered again",
     );
-    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledTimes(2);
   });
 
   test("sanitizes the duplicate-domain insert error", async () => {
-    run.mockRejectedValueOnce(new Error("UNIQUE constraint failed: sites.domain"));
+    run.mockRejectedValueOnce(new Error("UNIQUE constraint failed: sites.owner_id, sites.domain"));
 
     await expect(repository.create({ domain: "example.com", ownerId: "owner-1" })).rejects.toThrow(
       "This domain is already registered.",
     );
   });
 
+  test("classifies a same-owner duplicate via the follow-up read", async () => {
+    run.mockResolvedValueOnce({ meta: { changes: 0 } });
+    first.mockResolvedValueOnce({ tombstoned: 0, existing: 1, owned: 1 });
+
+    await expect(repository.create({ domain: "example.com", ownerId: "owner-1" })).rejects.toThrow(
+      "This domain is already registered.",
+    );
+  });
+
+  test("enforces an owned-site cap with a dedicated error", async () => {
+    run.mockResolvedValueOnce({ meta: { changes: 0 } });
+    first.mockResolvedValueOnce({ tombstoned: 0, existing: 0, owned: 1 });
+
+    await expect(
+      repository.create({ domain: "example.com", ownerId: "owner-1", maxOwnedSites: 1 }),
+    ).rejects.toThrow("site limit");
+  });
+
   test("atomically tombstones and removes only owned configuration, returning the site key", async () => {
     const batch = vi.fn().mockResolvedValue([
-      { meta: { changes: 1 }, results: [] },
       { meta: { changes: 1 }, results: [] },
       { meta: { changes: 1 }, results: [] },
       { meta: { changes: 1 }, results: [{ site_key: "key-1" }] },
@@ -254,11 +289,11 @@ describe("SitesRepository", () => {
     expect(batch).toHaveBeenCalledOnce();
     expect(prepare).toHaveBeenCalledWith(
       expect.stringContaining(
-        "INSERT OR IGNORE INTO site_tombstones (domain, site_key, deleted_at)",
+        "INSERT INTO site_tombstones (domain, site_key, tracker_id, owner_id, deleted_at)",
       ),
     );
     expect(prepare).toHaveBeenCalledWith(
-      expect.stringContaining("DELETE FROM custom_properties WHERE site_id = ?1 AND EXISTS"),
+      expect.stringContaining("DELETE FROM goals WHERE site_id ="),
     );
     expect(prepare).toHaveBeenCalledWith(
       "DELETE FROM sites WHERE domain = ? AND owner_id = ? RETURNING site_key",

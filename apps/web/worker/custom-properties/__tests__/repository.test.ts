@@ -23,7 +23,7 @@ describe("CustomPropertiesRepository", () => {
     run.mockResolvedValue({ meta: { changes: 0 } });
     first.mockResolvedValue({ owned: 1 });
     await expect(repository.create("example.com", " title ")).resolves.toBe(true);
-    expect(bind).toHaveBeenCalledWith("example.com", "title", "example.com", "owner-1");
+    expect(bind).toHaveBeenCalledWith("title", "example.com", "owner-1");
   });
 
   test("returns null when ownership is missing on create", async () => {

@@ -10,7 +10,7 @@ import {
   StatsAPIError,
 } from "../analytics/stats-api";
 import type { R2SQLAPI, SessionDimension, SessionMetricsRow } from "../analytics/r2-sql";
-import { SitesRepository } from "../sites/repository";
+import { SitesRepository, type SiteIdentityMode } from "../sites/repository";
 import { GoalsRepository, type GoalType } from "../goals/repository";
 import { createDashboardSite, updateDashboardSite, deleteDashboardSite } from "./dashboard-sites";
 import { listApiKeys, createApiKey, revokeApiKey } from "./dashboard-api-keys";
@@ -28,6 +28,7 @@ export type Ctx = {
   env: Env;
   sessionAnalytics: Analytics;
   user: SessionUser;
+  siteIdentityMode?: SiteIdentityMode;
 };
 
 async function resolveSiteContext(
@@ -167,7 +168,10 @@ export async function listSites(c: Ctx) {
   });
   return Response.json({
     sites: sites.map(({ domain }) => domain),
-    details: sites.map(({ domain, timezone }) => ({ domain, timezone })),
+    details: sites.map(({ domain, timezone, trackerId }) => {
+      const detail = { domain, timezone };
+      return c.siteIdentityMode === "tracker_id" ? { ...detail, snippetSiteId: trackerId } : detail;
+    }),
   });
 }
 
@@ -349,7 +353,7 @@ export function cardBreakdown(c: Ctx, r: Request, card: string) {
  */
 export const dashboardApi = new Hono<{
   Bindings: Env;
-  Variables: { ctx: Ctx };
+  Variables: { ctx: Ctx; siteIdentityMode: SiteIdentityMode };
 }>()
   .use("/api/dashboard/*", async (c, next) => {
     const user = await getSessionUser(c.req.raw, c.env);
@@ -359,6 +363,7 @@ export const dashboardApi = new Hono<{
       env: c.env,
       sessionAnalytics: sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
       user: auth.user,
+      siteIdentityMode: c.get("siteIdentityMode") ?? "domain",
     });
     await next();
   })

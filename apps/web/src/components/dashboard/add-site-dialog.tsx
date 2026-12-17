@@ -77,7 +77,7 @@ export function AddSiteDialog({
   const [timezone, setTimezone] = useState(displayZone(browserZone));
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [added, setAdded] = useState<{ domain: string } | null>(null);
+  const [added, setAdded] = useState<{ domain: string; siteId: string } | null>(null);
 
   const reset = (next: boolean) => {
     if (pending && !next) return;
@@ -99,7 +99,7 @@ export function AddSiteDialog({
     setPending(true);
     try {
       const site = await dashboardApi.createSite(domain.trim(), timezone);
-      setAdded({ domain: site.domain });
+      setAdded({ domain: site.domain, siteId: site.snippetSiteId ?? site.domain });
     } catch (err) {
       if (err instanceof DashboardApiError && err.status === 403) {
         setError("This account can't manage sites.");
@@ -140,7 +140,7 @@ export function AddSiteDialog({
               Realtime within seconds.
             </Dialog.Description>
             <div className="mt-3">
-              <TrackerSnippetBlock domain={added.domain} />
+              <TrackerSnippetBlock siteId={added.siteId} />
             </div>
             <div className="mt-4 flex justify-end">
               <Button

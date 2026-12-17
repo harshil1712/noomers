@@ -6,7 +6,9 @@ export async function handleReadiness(env: Env): Promise<Response> {
   const checks: Record<string, { ok: boolean }> = {};
 
   try {
-    await env.DB.prepare("SELECT 1 FROM sites WHERE owner_id IS NOT NULL LIMIT 1").first();
+    await env.DB.prepare(
+      "SELECT site_key, tracker_id, owner_id FROM sites UNION ALL SELECT site_key, tracker_id, owner_id FROM site_tombstones LIMIT 1",
+    ).first();
     checks.d1 = { ok: true };
   } catch (e) {
     checks.d1 = { ok: false };
@@ -39,5 +41,13 @@ export async function handleReadiness(env: Env): Promise<Response> {
   }
 
   const ok = Object.values(checks).every((c) => c.ok);
-  return Response.json({ status: ok ? "ready" : "degraded", checks }, { status: ok ? 200 : 503 });
+  return Response.json(
+    { status: ok ? "ready" : "degraded", checks },
+    {
+      status: ok ? 200 : 503,
+      // Registry schema version: CI reads this marker to decide whether a
+      // Worker-only rollback stays compatible with the applied D1 migrations.
+      headers: { "X-Noomers-Registry": "0010", "Cache-Control": "no-store" },
+    },
+  );
 }

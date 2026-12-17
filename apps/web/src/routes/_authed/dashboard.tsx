@@ -258,7 +258,8 @@ function Dashboard() {
   };
 
   const query: DashboardQuery = { site, interval, filters, nonce };
-  const registered = sites?.includes(site);
+  const currentSite = siteList?.find((s) => s.domain === site);
+  const registered = Boolean(currentSite);
   const realtime = useRealtime(registered ? site : "");
   if (forbidden) return <AccountUnavailableNotice />;
   if (site && sites && !sitesError && !registered) {
@@ -312,32 +313,34 @@ function Dashboard() {
             {tab !== "realtime" && (
               <ReportingPeriod value={interval} onChange={(interval) => setSearch({ interval })} />
             )}
-            <Dialog.Root>
-              <Dialog.Trigger render={<Button variant="secondary">Tracking code</Button>} />
-              <Dialog size="lg" className="p-6">
-                <div className="mb-4 flex items-start justify-between gap-4">
-                  <Dialog.Title>Tracking code</Dialog.Title>
-                  <Dialog.Close
-                    aria-label="Close"
-                    render={(props) => (
-                      <Button
-                        {...props}
-                        variant="ghost"
-                        size="sm"
-                        icon={<X size={16} />}
-                        aria-label="Close"
-                      />
-                    )}
-                  />
-                </div>
-                <Dialog.Description>
-                  Paste this into the {"<head>"} of every page on {site || "example.com"}.
-                </Dialog.Description>
-                <div className="mt-3">
-                  <TrackerSnippetBlock domain={site || "example.com"} />
-                </div>
-              </Dialog>
-            </Dialog.Root>
+            {currentSite && !sitesError && (
+              <Dialog.Root>
+                <Dialog.Trigger render={<Button variant="secondary">Tracking code</Button>} />
+                <Dialog size="lg" className="p-6">
+                  <div className="mb-4 flex items-start justify-between gap-4">
+                    <Dialog.Title>Tracking code</Dialog.Title>
+                    <Dialog.Close
+                      aria-label="Close"
+                      render={(props) => (
+                        <Button
+                          {...props}
+                          variant="ghost"
+                          size="sm"
+                          icon={<X size={16} />}
+                          aria-label="Close"
+                        />
+                      )}
+                    />
+                  </div>
+                  <Dialog.Description>
+                    Paste this into the {"<head>"} of every page on {currentSite.domain}.
+                  </Dialog.Description>
+                  <div className="mt-3">
+                    <TrackerSnippetBlock siteId={currentSite.snippetSiteId ?? currentSite.domain} />
+                  </div>
+                </Dialog>
+              </Dialog.Root>
+            )}
           </div>
         </div>
       </div>
