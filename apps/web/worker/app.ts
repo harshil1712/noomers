@@ -15,6 +15,8 @@ import { handleStatsQuery, queryMethodNotAllowed } from "./routes/stats-query";
 import { sessionAnalyticsFactory } from "./lib/context";
 import * as dashboard from "./routes/dashboard";
 import type { SiteIdentityMode } from "./sites/repository";
+import type { CollectionGate } from "./analytics/collect";
+import type { DashboardOptions } from "../src/config";
 
 // Security headers + SPA CSP apply only to the auth/app surface. Analytics
 // endpoints (/collect, /api/v1, tracker scripts, cache, favicon,
@@ -25,6 +27,8 @@ const SECURED_PREFIXES = ["/api/auth/", "/api/public-config"];
 type AppOptions = {
   additionalRoutes?: Hono<{ Bindings: Env }>;
   siteIdentityMode?: SiteIdentityMode;
+  collectionGate?: CollectionGate;
+  dashboard?: DashboardOptions;
 };
 
 export function createApp(options: AppOptions = {}) {
@@ -87,9 +91,9 @@ export function createApp(options: AppOptions = {}) {
   app.get("/api/health/ready", authRateLimit, handleReady);
   app.get("/realtime/:siteId", handleRealtimeRoute);
 
-  // Every method goes through the collector — the old action handler did the
-  // same for non-GET requests.
-  app.all("/collect", handleCollect);
+  // The collector answers GET/POST plus the tracker CORS preflight itself;
+  // other methods are a 405 inside the handler.
+  app.all("/collect", (c) => handleCollect(c, options.collectionGate));
 
   // --- Stats API (single /api/v1 prefix) ---------------------------------------
   app.post("/api/v1/query", (c) =>
@@ -111,10 +115,23 @@ export function createApp(options: AppOptions = {}) {
 
   // --- Misc ----------------------------------------------------------------------
   app.get("/favicon", (c) => handleFavicon(c.req.raw, (p) => c.executionCtx.waitUntil(p)));
+  app.options(
+    "/cache",
+    () =>
+      new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, If-Modified-Since",
+          "Access-Control-Max-Age": "86400",
+        },
+      }),
+  );
   app.get("/cache", handleCache);
 
   // --- Dashboard app surface ----------------------------------------------------
-  app.route("/", publicConfigRoutes);
+  app.route("/", publicConfigRoutes(options.dashboard));
 
   // Better Auth handler — catches all /api/auth/* requests (sign-in, sign-up,
   // email verification, reset, OAuth callbacks).

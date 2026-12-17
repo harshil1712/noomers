@@ -174,6 +174,7 @@ describe("tracker_id site identity mode", () => {
       status: "active",
       siteKey: a.siteKey,
       domain,
+      ownerId: a.userId,
     });
     await expect(tracker.collectionStatus(domain)).resolves.toEqual({ status: "unknown" });
     await expect(tracker.collectionStatus("no-such-tracker")).resolves.toEqual({
@@ -374,6 +375,7 @@ describe("tracker_id site identity mode", () => {
       status: "active",
       siteKey: b.siteKey,
       domain,
+      ownerId: b.userId,
     });
     const counts = (key: string) =>
       env.DB.prepare(
@@ -576,5 +578,113 @@ describe("tracker_id site identity mode", () => {
     await expect(response.json()).resolves.toMatchObject({
       query: { site_id: domain },
     });
+  });
+});
+
+describe("optional collection gate", () => {
+  beforeAll(async () => {
+    await migrate();
+  });
+
+  it("receives the resolved key and owner; denies and allows per site", async () => {
+    const { domain, a, b } = await seedPair();
+    const gate = vi.fn(
+      async ({ siteKey }: { siteKey: string; ownerId: string | null }) => siteKey === b.siteKey,
+    );
+    const gated = createApp({ siteIdentityMode: "tracker_id", collectionGate: gate });
+    const send = vi.fn().mockResolvedValue(undefined);
+    const streamEnv = { ...env, EVENT_STREAM: { send } };
+    const ctx = createExecutionContext();
+
+    const denied = await gated.fetch(collectRequest(a.trackerId, domain), streamEnv, ctx);
+    // A gate denial is a silent drop, indistinguishable from a bot drop.
+    expect(denied.status).toBe(200);
+    expect(denied.headers.get("x-noomers-dropped")).toBe("1");
+    expect(gate).toHaveBeenCalledWith({ siteKey: a.siteKey, ownerId: a.userId });
+    expect(send).not.toHaveBeenCalled();
+    expect(await pageviews(a.siteKey)).toBe(0);
+
+    const allowed = await gated.fetch(collectRequest(b.trackerId, domain), streamEnv, ctx);
+    expect(allowed.status).toBe(200);
+    expect(gate).toHaveBeenCalledWith({ siteKey: b.siteKey, ownerId: b.userId });
+    expect(send).toHaveBeenCalledOnce();
+    expect(await pageviews(b.siteKey)).toBe(1);
+  });
+
+  it("fails closed with 503 and no writes when the gate throws", async () => {
+    const { domain, a } = await seedPair();
+    const gate = vi.fn(async () => {
+      throw new Error("gate down");
+    });
+    const gated = createApp({ siteIdentityMode: "tracker_id", collectionGate: gate });
+    const send = vi.fn().mockResolvedValue(undefined);
+    const streamEnv = { ...env, EVENT_STREAM: { send } };
+    const res = await gated.fetch(
+      collectRequest(a.trackerId, domain),
+      streamEnv,
+      createExecutionContext(),
+    );
+    expect(res.status).toBe(503);
+    expect(send).not.toHaveBeenCalled();
+    expect(await pageviews(a.siteKey)).toBe(0);
+  });
+
+  it("never calls the gate for unknown, deleted, or preflight requests", async () => {
+    const { domain, a } = await seedPair();
+    const gate = vi.fn(async () => false);
+    const gated = createApp({ siteIdentityMode: "tracker_id", collectionGate: gate });
+    const send = vi.fn().mockResolvedValue(undefined);
+    const streamEnv = { ...env, EVENT_STREAM: { send } };
+    const ctx = createExecutionContext();
+
+    const unknown = await gated.fetch(collectRequest("no-such-tracker", domain), streamEnv, ctx);
+    expect(unknown.status).toBe(404);
+
+    const deletedId = `gone-${crypto.randomUUID().slice(0, 8)}`;
+    await env.DB.prepare("INSERT INTO site_tombstones (domain, tracker_id) VALUES (?, ?)")
+      .bind(deletedId, deletedId)
+      .run();
+    const deleted = await gated.fetch(collectRequest(deletedId, domain), streamEnv, ctx);
+    expect(deleted.status).toBe(410);
+
+    const preflight = await gated.fetch(
+      new Request(`https://worker.test/collect?sid=${a.trackerId}`, { method: "OPTIONS" }),
+      streamEnv,
+      ctx,
+    );
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-methods")).toContain("OPTIONS");
+
+    expect(gate).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("lets the deployment decide whether an unowned site collects", async () => {
+    const tag = crypto.randomUUID().slice(0, 8);
+    const domain = `orphan-${tag}.test`;
+    const trackerId = `orphan-${tag}`;
+    const siteKey = `key-${tag}`;
+    await seedSiteKeyed(domain, { trackerId, siteKey, ownerId: null });
+    const gate = vi.fn(async ({ ownerId }: { ownerId: string | null }) => ownerId !== null);
+    const gated = createApp({ siteIdentityMode: "tracker_id", collectionGate: gate });
+    const send = vi.fn().mockResolvedValue(undefined);
+    const bindings = { ...env, EVENT_STREAM: { send } };
+    const denied = await gated.fetch(
+      collectRequest(trackerId, domain),
+      bindings,
+      createExecutionContext(),
+    );
+    expect(denied.headers.get("x-noomers-dropped")).toBe("1");
+    expect(gate).toHaveBeenCalledWith({ siteKey, ownerId: null });
+    expect(send).not.toHaveBeenCalled();
+    expect(await pageviews(siteKey)).toBe(0);
+    const normal = await defaultApp.fetch(
+      collectRequest(domain, domain),
+      bindings,
+      createExecutionContext(),
+    );
+    expect(normal.status).toBe(200);
+    expect(send).toHaveBeenCalledOnce();
+    expect(await pageviews(siteKey)).toBe(1);
   });
 });

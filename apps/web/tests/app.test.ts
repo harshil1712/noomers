@@ -1,6 +1,8 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { describe, it, expect, beforeAll } from "vite-plus/test";
+import { createApp } from "../worker/app";
+import { defaultDashboard } from "../src/config";
 import { migrate, signUp, userIdForEmail, verifyLatest, PASSWORD } from "./helpers";
 
 // The always-pass test secret accepts any token; "" exercises the missing-token path.
@@ -34,6 +36,39 @@ describe("worker", () => {
     const j = await r.json<{ turnstileSiteKey: string; googleEnabled: boolean }>();
     expect(j.turnstileSiteKey).toBe("1x00000000000000000000AA");
     expect(j.googleEnabled).toBe(false);
+  });
+
+  it("/api/public-config reports the self-hosted dashboard defaults", async () => {
+    const r = await SELF.fetch("https://x/api/public-config");
+    const j = await r.json<{ dashboard: unknown }>();
+    expect(j.dashboard).toEqual(defaultDashboard);
+  });
+
+  it("OPTIONS /cache answers its CORS preflight with a day max-age", async () => {
+    const r = await SELF.fetch("https://x/cache", { method: "OPTIONS" });
+    expect(r.status).toBe(204);
+    expect(r.headers.get("access-control-allow-origin")).toBe("*");
+    expect(r.headers.get("access-control-allow-methods")).toBe("GET, OPTIONS");
+    expect(r.headers.get("access-control-allow-headers")).toContain("If-Modified-Since");
+    expect(r.headers.get("access-control-max-age")).toBe("86400");
+  });
+
+  it("a customized dashboard option is echoed verbatim in public-config", async () => {
+    const dashboard = {
+      signInPath: "/account/login",
+      addSitePath: "/account/setup",
+      siteCreationEnabled: false,
+      siteDeletionEnabled: false,
+      accountDeletionEnabled: false,
+      apiKeysEnabled: false,
+      siteIconsEnabled: false,
+    };
+    const app = createApp({ dashboard });
+    const r = await app.fetch(new Request("https://x/api/public-config"), env);
+    expect(r.status).toBe(200);
+    const j = await r.json<{ dashboard: unknown; signupEnabled: boolean }>();
+    expect(j.dashboard).toEqual(dashboard);
+    expect(j.signupEnabled).toBe(true);
   });
 });
 

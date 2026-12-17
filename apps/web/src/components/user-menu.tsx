@@ -2,6 +2,7 @@ import { Button, DropdownMenu } from "@cloudflare/kumo";
 import { CaretDown, SignOut } from "@phosphor-icons/react";
 import { signOut } from "../lib/auth-client";
 import { authErrorMessage } from "../lib/auth-errors";
+import { loadPublicConfig } from "../lib/public-config";
 import { toast } from "../lib/toast";
 
 export function UserMenu({ user }: { user: { name?: string | null } }) {
@@ -14,8 +15,9 @@ export function UserMenu({ user }: { user: { name?: string | null } }) {
       toast.error("Couldn't sign out", authErrorMessage(r.error));
       return;
     }
-    // Full reload clears every cached session read.
-    location.assign("/sign-in");
+    // Full reload clears every cached session read; the deployment picks the
+    // destination sign-in path.
+    location.assign((await loadPublicConfig()).dashboard.signInPath);
   };
 
   return (

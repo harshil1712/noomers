@@ -31,7 +31,7 @@ interface SiteRow {
 export type SiteIdentityMode = "domain" | "tracker_id";
 
 export type SiteCollectionStatus =
-  | { status: "active"; siteKey: string; domain: string }
+  | { status: "active"; siteKey: string; domain: string; ownerId: string | null }
   | { status: "deleted" }
   | { status: "unknown" };
 
@@ -39,6 +39,7 @@ interface SiteCollectionStatusRow {
   tombstoned: number;
   site_key: string | null;
   domain: string | null;
+  owner_id: string | null;
   matches?: number;
 }
 
@@ -169,13 +170,19 @@ export class SitesRepository {
           `SELECT
                       EXISTS(SELECT 1 FROM site_tombstones WHERE tracker_id = ?1) AS tombstoned,
                       (SELECT site_key FROM sites WHERE tracker_id = ?1) AS site_key,
-                      (SELECT domain FROM sites WHERE tracker_id = ?1) AS domain`,
+                      (SELECT domain FROM sites WHERE tracker_id = ?1) AS domain,
+                      (SELECT owner_id FROM sites WHERE tracker_id = ?1) AS owner_id`,
         )
         .bind(sid)
         .first<SiteCollectionStatusRow>();
       if (row?.tombstoned) return { status: "deleted" };
       if (!row || !row.site_key || !row.domain) return { status: "unknown" };
-      return { status: "active", siteKey: row.site_key, domain: row.domain };
+      return {
+        status: "active",
+        siteKey: row.site_key,
+        domain: row.domain,
+        ownerId: row.owner_id ?? null,
+      };
     }
     let normalized: string;
     try {
@@ -189,6 +196,7 @@ export class SitesRepository {
                     EXISTS(SELECT 1 FROM site_tombstones WHERE domain = ?1) AS tombstoned,
                     (SELECT site_key FROM sites WHERE domain = ?1) AS site_key,
                     (SELECT domain FROM sites WHERE domain = ?1) AS domain,
+                    (SELECT owner_id FROM sites WHERE domain = ?1) AS owner_id,
                     (SELECT COUNT(*) FROM sites WHERE domain = ?1) AS matches`,
       )
       .bind(normalized)
@@ -197,7 +205,12 @@ export class SitesRepository {
     if (!row || row.matches !== 1 || !row.site_key || !row.domain) {
       return { status: "unknown" };
     }
-    return { status: "active", siteKey: row.site_key, domain: row.domain };
+    return {
+      status: "active",
+      siteKey: row.site_key,
+      domain: row.domain,
+      ownerId: row.owner_id ?? null,
+    };
   }
 
   async list(input: { ownerId: string; after?: string; before?: string; limit?: number }) {

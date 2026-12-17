@@ -30,6 +30,14 @@ export type CollectEnv = Partial<
   Pick<Env, "DB" | "SITE_EVENTS" | "EVENT_STREAM" | "SERVER_EVENTS_TOKEN" | "COLLECT_RATE_LIMIT">
 >;
 
+/** Optional per-site collection gate, consulted after the site resolves but
+ * before any event is written. Returning false denies collection; throwing is
+ * fail-closed. When unset, collection proceeds as usual. */
+export type CollectionGate = (site: {
+  siteKey: string;
+  ownerId: string | null;
+}) => Promise<boolean>;
+
 export async function getSiteCollectionStatus(
   env: CollectEnv,
   siteId: string,
@@ -50,12 +58,10 @@ export async function getSiteCollectionStatus(
 }
 
 export function collectionStatusResponse(
-  status: SiteCollectionStatus | { status: "error" },
+  status: Exclude<SiteCollectionStatus, { status: "active" }> | { status: "error" },
   headers?: HeadersInit,
-): Response | null {
+): Response {
   switch (status.status) {
-    case "active":
-      return null;
     case "deleted":
       return new Response("Site deleted", { status: 410, headers });
     case "unknown":
@@ -668,7 +674,25 @@ export async function collectRequestHandler(
   env: CollectEnv,
   extra: Record<string, string> = {}, // extra request properties (i.e. Cloudflare properties)
   mode: SiteIdentityMode = "domain",
+  collectionGate?: CollectionGate,
 ) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Max-Age": "86400",
+      },
+    });
+  }
+  if (request.method !== "GET" && request.method !== "POST") {
+    return new Response(null, {
+      status: 405,
+      headers: { Allow: "GET, POST, OPTIONS", "Access-Control-Allow-Origin": "*" },
+    });
+  }
   const body = request.method === "POST" ? await readCollectBody(request) : "";
   if (body === null) {
     return new Response("Request body is too large", { status: 413 });
@@ -693,12 +717,8 @@ export async function collectRequestHandler(
     return new Response("Rate limit exceeded", { status: 429 });
   }
   const collectionStatus = await getSiteCollectionStatus(env, siteId, mode);
-  const statusResponse = collectionStatusResponse(collectionStatus);
-  if (statusResponse) {
-    return statusResponse;
-  }
   if (collectionStatus.status !== "active") {
-    return new Response("Site registry unavailable", { status: 503 });
+    return collectionStatusResponse(collectionStatus);
   }
   const storageSiteId = collectionStatus.siteKey;
 
@@ -730,6 +750,21 @@ export async function collectRequestHandler(
     (params.e !== undefined || params.sd !== undefined)
   ) {
     return new Response("Invalid engagement parameters", { status: 400 });
+  }
+
+  if (collectionGate) {
+    try {
+      const allowed = await collectionGate({
+        siteKey: storageSiteId,
+        ownerId: collectionStatus.ownerId,
+      });
+      // Denials use the ordinary filtered-visit response.
+      if (allowed !== true) {
+        return trackingPixelResponse({ dropped: true });
+      }
+    } catch {
+      return collectionStatusResponse({ status: "error" });
+    }
   }
 
   const trustedIp = trusted

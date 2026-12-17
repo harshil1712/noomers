@@ -6,8 +6,8 @@ import { RouterAnchor } from "./lib/router-link";
 import { routeTree } from "./routeTree.gen";
 import "./index.css";
 
-// The theme is applied before first paint by the inline boot script in
-// index.html (mirrors THEME_BOOT_SCRIPT from @noomers/brand/theme).
+// The theme is applied before first paint by /assets/theme.js, a static
+// script loaded in index.html (mirrors @noomers/brand/theme behavior).
 
 const router = createRouter({ routeTree });
 

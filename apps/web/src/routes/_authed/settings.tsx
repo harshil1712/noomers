@@ -14,6 +14,7 @@ import { SensitiveInput } from "@cloudflare/kumo";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FormError } from "../../components/form-error";
 import { dashboardApi, DashboardApiError, type ApiKey } from "../../lib/dashboard-api";
+import { usePublicConfig } from "../../lib/public-config";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
 import {
   AddSiteDialog,
@@ -55,7 +56,11 @@ function useHasPassword(): boolean | null {
 }
 
 function Settings() {
-  const { section = "account" } = Route.useSearch();
+  const { dashboard } = usePublicConfig();
+  const requested = Route.useSearch().section;
+  // A deployment without API keys lands on Account even for ?section=keys.
+  const section =
+    requested === "keys" && !dashboard.apiKeysEnabled ? "account" : (requested ?? "account");
   useDocumentTitle(`${sections.find((item) => item.value === section)?.label} · Settings`);
   const navigate = Route.useNavigate();
   return (
@@ -63,7 +68,7 @@ function Settings() {
       <PageHeader title="Settings" />
       <Tabs
         variant="underline"
-        tabs={[...sections]}
+        tabs={sections.filter((item) => item.value !== "keys" || dashboard.apiKeysEnabled)}
         selectedValue={section}
         onValueChange={(value) =>
           void navigate({
@@ -84,6 +89,7 @@ function Settings() {
 
 function AccountSettings() {
   const { data } = useSession();
+  const { dashboard } = usePublicConfig();
   const hasPassword = useHasPassword();
   const user = data?.user;
   if (!user || hasPassword === null)
@@ -93,7 +99,7 @@ function AccountSettings() {
       <ProfileSection key={user.id} name={user.name} email={user.email} />
       <PasswordSection hasPassword={hasPassword} />
       <SessionsSection />
-      <DeleteAccountSection hasPassword={hasPassword} />
+      {dashboard.accountDeletionEnabled && <DeleteAccountSection hasPassword={hasPassword} />}
     </>
   );
 }
@@ -258,6 +264,7 @@ function SessionsSection() {
 }
 
 function DeleteAccountSection({ hasPassword }: { hasPassword: boolean }) {
+  const { dashboard } = usePublicConfig();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -266,7 +273,7 @@ function DeleteAccountSection({ hasPassword }: { hasPassword: boolean }) {
     setError(null);
     const r = await authClient.deleteUser({
       password: hasPassword ? password : undefined,
-      callbackURL: "/sign-in",
+      callbackURL: dashboard.signInPath,
     });
     if (r.error) {
       setError(authErrorMessage(r.error, "Couldn't delete your account."));
@@ -274,7 +281,7 @@ function DeleteAccountSection({ hasPassword }: { hasPassword: boolean }) {
       return false;
     }
     // Full reload: the session cookie is gone and every cached read with it.
-    location.assign("/sign-in?notice=account-deleted");
+    location.assign(`${dashboard.signInPath}?notice=account-deleted`);
   };
 
   return (
@@ -319,6 +326,7 @@ function DeleteAccountSection({ hasPassword }: { hasPassword: boolean }) {
 
 function SitesSettings() {
   const { sites, error: loadError, forbidden } = useSharedSites();
+  const { dashboard } = usePublicConfig();
   const [timezones, setTimezones] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmText, setConfirmText] = useState("");
@@ -410,29 +418,31 @@ function SitesSettings() {
               >
                 Save timezone
               </Button>
-              <ConfirmDialog
-                title={`Delete ${site.domain}?`}
-                description="Collection stops immediately and this domain can never be added again. Its stored history stays in your Basin storage until you erase it with the erasure command in docs/deploy.md."
-                confirmLabel="Delete site"
-                variant="destructive"
-                confirmDisabled={confirmText !== site.domain}
-                onOpenChange={(open) => {
-                  if (!open) setConfirmText("");
-                }}
-                onConfirm={() => deleteSite(site.domain)}
-                trigger={
-                  <Button variant="secondary-destructive" size="sm">
-                    Delete site
-                  </Button>
-                }
-              >
-                <Input
-                  label={`Type ${site.domain} to confirm`}
-                  value={confirmText}
-                  onChange={(e) => setConfirmText(e.target.value)}
-                  placeholder={site.domain}
-                />
-              </ConfirmDialog>
+              {dashboard.siteDeletionEnabled && (
+                <ConfirmDialog
+                  title={`Delete ${site.domain}?`}
+                  description="Collection stops immediately and this domain can never be added again. Its stored history stays in your Basin storage until you erase it with the erasure command in docs/deploy.md."
+                  confirmLabel="Delete site"
+                  variant="destructive"
+                  confirmDisabled={confirmText !== site.domain}
+                  onOpenChange={(open) => {
+                    if (!open) setConfirmText("");
+                  }}
+                  onConfirm={() => deleteSite(site.domain)}
+                  trigger={
+                    <Button variant="secondary-destructive" size="sm">
+                      Delete site
+                    </Button>
+                  }
+                >
+                  <Input
+                    label={`Type ${site.domain} to confirm`}
+                    value={confirmText}
+                    onChange={(e) => setConfirmText(e.target.value)}
+                    placeholder={site.domain}
+                  />
+                </ConfirmDialog>
+              )}
             </li>
           ))}
         </ul>

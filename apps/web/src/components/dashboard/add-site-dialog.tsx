@@ -1,8 +1,9 @@
-import { useMemo, useState, type FormEvent, type ReactElement } from "react";
+import { cloneElement, useMemo, useState, type FormEvent, type ReactElement } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Button, Combobox, Dialog, Input } from "@cloudflare/kumo";
 import { X } from "@phosphor-icons/react";
 import { dashboardApi, DashboardApiError } from "../../lib/dashboard-api";
+import { usePublicConfig } from "../../lib/public-config";
 import { refreshSites, useSites } from "../../lib/use-sites";
 import { TrackerSnippetBlock } from "./tracker-snippet-block";
 
@@ -63,14 +64,27 @@ export function TimezonePicker({
   );
 }
 
-/** "Add site" dialog — registers a site, then shows its tracker snippet. */
-export function AddSiteDialog({
-  trigger,
-  onOpenDashboard,
-}: {
-  trigger?: ReactElement;
+type AddSiteProps = {
+  trigger?: ReactElement<{ onClick?: () => void }>;
   onOpenDashboard?: () => void;
-}) {
+};
+
+/**
+ * "Add site" entry point — renders the local registration dialog when this
+ * deployment creates sites here; otherwise the trigger navigates to the
+ * configured hosted path, or nothing renders when no path is provided.
+ */
+export function AddSiteDialog(props: AddSiteProps) {
+  const { dashboard } = usePublicConfig();
+  if (dashboard.siteCreationEnabled) return <LocalAddSiteDialog {...props} />;
+  const path = dashboard.addSitePath;
+  if (!path) return null;
+  const trigger = props.trigger ?? <Button variant="primary">Add site</Button>;
+  return cloneElement(trigger, { onClick: () => location.assign(path) });
+}
+
+/** "Add site" dialog — registers a site, then shows its tracker snippet. */
+function LocalAddSiteDialog({ trigger, onOpenDashboard }: AddSiteProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [domain, setDomain] = useState("");

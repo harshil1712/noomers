@@ -99,6 +99,7 @@ describe("SitesRepository", () => {
       status: "active",
       siteKey: "key-1",
       domain: "example.com",
+      ownerId: null,
     });
     expect(bind).toHaveBeenCalledWith("example.com");
   });

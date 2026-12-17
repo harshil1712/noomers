@@ -77,6 +77,13 @@ hosted deployment can instead onboard by the per-site public tracker ID:
 scopes the dashboard snippet field (`snippetSiteId`) accordingly. The two
 modes are exclusive — never both.
 
+An optional `collectionGate` runs after validation and before visitor-salt
+lookup. Only an explicit `true` permits collection; a denial returns the same
+dropped pixel as a filtered visit, and an exception returns 503. Wrappers can
+call `handleCollectRequest` with a request-scoped gate; it registers ingest
+with `waitUntil` immediately. The `dashboard` option controls visible actions
+and local navigation destinations, not API authorization.
+
 Server-side tracking is available through `@noomers/tracker`'s server entry. Leave `SERVER_EVENTS_TOKEN` unset on shared installations: it grants trusted ingestion for every site.
 
 `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.

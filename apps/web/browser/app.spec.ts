@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { defaultDashboard, type DashboardOptions } from "../src/config";
 
 const owner = {
   session: { id: "session" },
@@ -12,9 +13,11 @@ const owner = {
 const domain = "example.org";
 const sites = { sites: [domain], details: [{ domain, timezone: "UTC" }] };
 
-async function serveApp(page: Page, signedIn: boolean) {
+async function serveApp(page: Page, signedIn: boolean, dashboard = defaultDashboard) {
   await page.route("**/api/public-config", (route) =>
-    route.fulfill({ json: { signupEnabled: true, googleEnabled: false, turnstileSiteKey: "" } }),
+    route.fulfill({
+      json: { signupEnabled: true, googleEnabled: false, turnstileSiteKey: "", dashboard },
+    }),
   );
   await page.route("**/api/auth/get-session", (route) =>
     route.fulfill({ json: signedIn ? owner : null }),
@@ -513,4 +516,147 @@ test("quick navigation explains empty results and closes after choosing a page",
   await expect(search).toBeHidden();
   await page.keyboard.press("Control+k");
   await expect(search).toHaveValue("");
+});
+
+// Hosted deployment: management surfaces live outside this app, sign-in/setup
+// are full-document destinations, and destructive/keys/icons UI is hidden.
+const hostedDashboard: DashboardOptions = {
+  ...defaultDashboard,
+  signInPath: "/account/login",
+  addSitePath: "/account/setup",
+  siteCreationEnabled: false,
+  siteDeletionEnabled: false,
+  accountDeletionEnabled: false,
+  apiKeysEnabled: false,
+  siteIconsEnabled: false,
+};
+
+async function stubHostedDocument(page: Page) {
+  for (const path of ["/account/login", "/account/setup"]) {
+    await page.route(`**${path}`, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><title>hosted</title><h1>Hosted ${path}</h1>`,
+      }),
+    );
+  }
+}
+
+test("hosted: a signed-out visitor lands on the configured sign-in document", async ({ page }) => {
+  await serveApp(page, false, hostedDashboard);
+  await stubHostedDocument(page);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/account\/login$/);
+  await expect(page.getByRole("heading", { name: "Hosted /account/login" })).toBeVisible();
+});
+
+test("hosted: signing out lands on the same configured sign-in document", async ({ page }) => {
+  await serveApp(page, true, hostedDashboard);
+  await stubHostedDocument(page);
+  await page.route("**/api/auth/sign-out", (route) => route.fulfill({ json: {} }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Account menu for Site user" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/account\/login$/);
+  await expect(page.getByRole("heading", { name: "Hosted /account/login" })).toBeVisible();
+});
+
+test("hosted: add-site triggers navigate to the configured setup document", async ({ page }) => {
+  await serveApp(page, true, hostedDashboard);
+  await stubHostedDocument(page);
+  await page.route(
+    (url) => url.pathname === "/api/dashboard/sites",
+    (route) => route.fulfill({ json: { sites: [], details: [] } }),
+  );
+  const localPosts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/api/dashboard/"))
+      localPosts.push(request.url());
+  });
+
+  await page.goto("/");
+  await page.getByRole("main").getByRole("button", { name: "Add site" }).click();
+  await expect(page).toHaveURL(/\/account\/setup$/);
+  await expect(page.getByRole("heading", { name: "Hosted /account/setup" })).toBeVisible();
+  expect(localPosts).toHaveLength(0);
+
+  await page.goto("/");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add site", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/account\/setup$/);
+  expect(localPosts).toHaveLength(0);
+});
+
+test("the boot theme script applies the OS preference before paint and follows changes", async ({
+  page,
+}) => {
+  await serveApp(page, true);
+  const scriptResponse = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/assets/theme.js",
+  );
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/sign-in");
+  // Served as JavaScript — never the SPA fallback HTML.
+  expect((await scriptResponse).headers()["content-type"]).toContain("javascript");
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
+});
+
+test("hosted: settings hides keys and destructive controls; ?section=keys lands on Account", async ({
+  page,
+}) => {
+  await serveApp(page, true, hostedDashboard);
+  const keyReads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/dashboard/api-keys")) keyReads.push(request.url());
+  });
+  await page.goto("/settings");
+  await expect(page).toHaveTitle("Account · Settings · noomers");
+  await expect(page.getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true");
+  await page.goto("/settings?section=keys");
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "API keys" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Delete account" })).toHaveCount(0);
+  // Profile stays on Account; reporting timezone stays on Sites.
+  await expect(page.getByLabel("Name", { exact: false })).toBeVisible();
+  expect(keyReads).toHaveLength(0);
+
+  await page.getByRole("tab", { name: "Sites" }).click();
+  await expect(page.getByRole("combobox", { name: "Reporting timezone" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete site" })).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("button", { name: "Add site" })).toBeVisible();
+});
+
+test("hosted: site cards never request /favicon", async ({ page }) => {
+  await serveApp(page, true, hostedDashboard);
+  const faviconReads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/favicon") faviconReads.push(request.url());
+  });
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: domain, exact: true }).first()).toBeVisible();
+  await page.goto(`/dashboard?site=${domain}`);
+  await expect(page.getByRole("button", { name: /^Pageviews 40/ })).toBeVisible();
+  expect(faviconReads).toHaveLength(0);
+});
+
+test("hosted: a malformed dashboard config falls back to safe defaults", async ({ page }) => {
+  const malformed = {
+    ...hostedDashboard,
+    // Protocol-relative paths must never navigate the SPA cross-origin.
+    signInPath: "//outside.example/login",
+    addSitePath: "//outside.example/setup",
+  };
+  await serveApp(page, false, malformed);
+  await page.goto("/");
+  // The whole dashboard object is rejected — standard in-app sign-in renders.
+  await expect(page).toHaveURL(/\/sign-in/);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+
+  await serveApp(page, true, malformed);
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: domain, exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add site" })).toHaveCount(0);
 });

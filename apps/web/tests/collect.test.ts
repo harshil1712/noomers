@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { collectRequestHandler } from "../worker/analytics/collect";
+import { handleCollectRequest } from "../worker/routes/collect";
 import { resetVisitorSaltCacheForTests } from "../worker/analytics/visitor-salt";
 import { createSiteEventsStub } from "../worker/__testutils__/site-events";
 
@@ -29,6 +30,7 @@ describe("collect endpoint", () => {
             tombstoned: 0,
             site_key: SITE_KEY,
             domain: "example.com",
+            owner_id: "owner-1",
             matches: 1,
           }),
         })),
@@ -217,6 +219,212 @@ describe("collect endpoint", () => {
 
     expect(response.status).toBe(200);
     expect(siteEventsRecord).toHaveBeenCalledOnce();
+  });
+
+  test("unsupported methods get a 405 before any lookup", async () => {
+    for (const method of ["HEAD", "PUT", "DELETE", "PATCH"]) {
+      const response = await collectRequestHandler(
+        new Request("https://example.com/collect?sid=example.com&p=/test&h=example.com&r=", {
+          method,
+          headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
+        }),
+        mockEnv,
+      );
+      expect(response.status, method).toBe(405);
+      expect(response.headers.get("Allow")).toBe("GET, POST, OPTIONS");
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    }
+    expect(mockEnv.DB.prepare).not.toHaveBeenCalled();
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("OPTIONS preflight is a 204 without touching DB, gate or pipeline", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const limit = vi.fn().mockResolvedValue({ success: true });
+    const env = { ...mockEnv, EVENT_STREAM: { send }, COLLECT_RATE_LIMIT: { limit } };
+    const gate = vi.fn().mockResolvedValue(false);
+    const response = await collectRequestHandler(
+      new Request("https://example.com/collect?sid=example.com", { method: "OPTIONS" }),
+      env,
+      {},
+      "domain",
+      gate,
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Access-Control-Max-Age")).toBe("86400");
+    expect(mockEnv.DB.prepare).not.toHaveBeenCalled();
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(limit).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("a denying collection gate silently drops before salt or writes", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const env = { ...mockEnv, EVENT_STREAM: { send } };
+    const gate = vi.fn().mockResolvedValue(false);
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = await collectRequestHandler(request, env, {}, "domain", gate);
+
+    // A gate denial is indistinguishable from any other dropped hit.
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(gate).toHaveBeenCalledWith({ siteKey: SITE_KEY, ownerId: "owner-1" });
+    expect(mockEnv.DB.prepare).not.toHaveBeenCalledWith(expect.stringContaining("visitor_salts"));
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("a gate resolving to anything but true is still a silent drop", async () => {
+    const gate = vi.fn().mockResolvedValue("true");
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = await collectRequestHandler(request, mockEnv, {}, "domain", gate);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("handleCollectRequest registers waitUntil synchronously, denied ownerless site writes nothing", async () => {
+    const ownerlessEnv = {
+      ...mockEnv,
+      DB: {
+        prepare: vi.fn(() => ({
+          bind: vi.fn().mockReturnThis(),
+          first: vi.fn().mockResolvedValue({
+            tombstoned: 0,
+            site_key: SITE_KEY,
+            domain: "example.com",
+            owner_id: null,
+            matches: 1,
+          }),
+        })),
+        batch: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const gate = vi.fn().mockResolvedValue(false);
+    const registered: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void registered.push(p) };
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = handleCollectRequest(request, ownerlessEnv, ctx, {
+      siteIdentityMode: "domain",
+      collectionGate: gate,
+    });
+
+    // Registration happens before the first await of the response.
+    expect(registered).toHaveLength(1);
+    const resolved = await response;
+    expect(resolved.status).toBe(200);
+    expect(resolved.headers.get("x-noomers-dropped")).toBe("1");
+    await Promise.all(registered);
+    expect(gate).toHaveBeenCalledWith({ siteKey: SITE_KEY, ownerId: null });
+    expect(ownerlessEnv.DB.prepare).not.toHaveBeenCalledWith(
+      expect.stringContaining("visitor_salts"),
+    );
+    expect(ownerlessEnv.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("a throwing collection gate returns 503 before salt or writes", async () => {
+    const gate = vi.fn().mockRejectedValue(new Error("gate down"));
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = await collectRequestHandler(request, mockEnv, {}, "domain", gate);
+
+    expect(response.status).toBe(503);
+    expect(mockEnv.DB.prepare).not.toHaveBeenCalledWith(expect.stringContaining("visitor_salts"));
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("a trusted server-token request with a foreign host still hits the gate", async () => {
+    const gate = vi.fn().mockResolvedValue(true);
+    const env = { ...mockEnv, SERVER_EVENTS_TOKEN: "secret-token" };
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=evil.example&r=&ht=1",
+      {
+        headers: {
+          "user-agent": browserUserAgent,
+          authorization: "Bearer secret-token",
+        },
+      },
+    );
+
+    const response = await collectRequestHandler(request, env, {}, "domain", gate);
+
+    expect(response.status).toBe(200);
+    expect(gate).toHaveBeenCalledWith({ siteKey: SITE_KEY, ownerId: "owner-1" });
+    expect(siteEventsRecord).toHaveBeenCalledOnce();
+  });
+
+  test("bot, foreign-host and malformed requests never reach the gate", async () => {
+    const gate = vi.fn().mockResolvedValue(false);
+
+    const bot = await collectRequestHandler(
+      new Request("https://example.com/collect?sid=example.com&p=/test&h=example.com&r=", {
+        headers: { "user-agent": "agent-browser" },
+      }),
+      mockEnv,
+      {},
+      "domain",
+      gate,
+    );
+    expect(bot.status).toBe(200);
+    expect(bot.headers.get("x-noomers-dropped")).toBe("1");
+
+    const foreign = await collectRequestHandler(
+      new Request("https://example.com/collect?sid=example.com&p=/test&h=evil.example&r=", {
+        headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
+      }),
+      mockEnv,
+      {},
+      "domain",
+      gate,
+    );
+    expect(foreign.status).toBe(200);
+    expect(foreign.headers.get("x-noomers-dropped")).toBe("1");
+
+    const malformed = await collectRequestHandler(
+      new Request("https://example.com/collect", {
+        method: "POST",
+        headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
+        body: new URLSearchParams({
+          sid: "example.com",
+          h: "example.com",
+          p: "/a",
+          et: "engagement",
+          e: "500",
+        }),
+      }),
+      mockEnv,
+      {},
+      "domain",
+      gate,
+    );
+    expect(malformed.status).toBe(400);
+
+    expect(gate).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
   });
 
   test("rejects native engagement with invalid time", async () => {
