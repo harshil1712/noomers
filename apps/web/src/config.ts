@@ -18,6 +18,8 @@ export type DashboardOptions = {
   accountDeletionEnabled: boolean;
   apiKeysEnabled: boolean;
   siteIconsEnabled: boolean;
+  /** Optional external account link shown in the user menu (hosted shells). */
+  accountLink?: { label: string; path: string } | null;
 };
 
 export const defaultDashboard: DashboardOptions = {

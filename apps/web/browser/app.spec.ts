@@ -529,10 +529,11 @@ const hostedDashboard: DashboardOptions = {
   accountDeletionEnabled: false,
   apiKeysEnabled: false,
   siteIconsEnabled: false,
+  accountLink: { label: "Manage account", path: "/account/manage" },
 };
 
 async function stubHostedDocument(page: Page) {
-  for (const path of ["/account/login", "/account/setup"]) {
+  for (const path of ["/account/login", "/account/setup", "/account/manage"]) {
     await page.route(`**${path}`, (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -560,6 +561,36 @@ test("hosted: signing out lands on the same configured sign-in document", async 
   await expect(page).toHaveURL(/\/account\/login$/);
   await expect(page.getByRole("heading", { name: "Hosted /account/login" })).toBeVisible();
 });
+
+test("hosted: the account link opens the configured document", async ({ page }) => {
+  await serveApp(page, true, hostedDashboard);
+  await stubHostedDocument(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Account menu for Site user" }).click();
+  await page.getByRole("menuitem", { name: "Manage account" }).click();
+  await expect(page).toHaveURL(/\/account\/manage$/);
+  await expect(page.getByRole("heading", { name: "Hosted /account/manage" })).toBeVisible();
+  // Sign-out stays available alongside the hosted link.
+  await page.goto("/");
+  await page.getByRole("button", { name: "Account menu for Site user" }).click();
+  await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+});
+
+for (const [name, accountLink] of [
+  ["absent", undefined],
+  ["a protocol-relative path", { label: "Manage account", path: "//outside.example/x" }],
+  ["a query path", { label: "Manage account", path: "/account/manage?x=1" }],
+  ["a blank label", { label: "   ", path: "/account/manage" }],
+  ["an overlong label", { label: "x".repeat(33), path: "/account/manage" }],
+] as const) {
+  test(`hosted: the user menu shows only Sign out with ${name} account link`, async ({ page }) => {
+    await serveApp(page, true, { ...hostedDashboard, accountLink });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Account menu for Site user" }).click();
+    await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+    await expect(page.getByRole("menuitem")).toHaveCount(1);
+  });
+}
 
 test("hosted: add-site triggers navigate to the configured setup document", async ({ page }) => {
   await serveApp(page, true, hostedDashboard);

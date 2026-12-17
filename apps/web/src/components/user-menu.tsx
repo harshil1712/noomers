@@ -1,13 +1,14 @@
 import { Button, DropdownMenu } from "@cloudflare/kumo";
-import { CaretDown, SignOut } from "@phosphor-icons/react";
+import { ArrowSquareOut, CaretDown, SignOut } from "@phosphor-icons/react";
 import { signOut } from "../lib/auth-client";
 import { authErrorMessage } from "../lib/auth-errors";
-import { loadPublicConfig } from "../lib/public-config";
+import { loadPublicConfig, usePublicConfig } from "../lib/public-config";
 import { toast } from "../lib/toast";
 
 export function UserMenu({ user }: { user: { name?: string | null } }) {
   const displayName = user.name?.trim() || "Account";
   const initial = displayName[0].toUpperCase();
+  const { accountLink } = usePublicConfig().dashboard;
 
   const handleSignOut = async () => {
     const r = await signOut();
@@ -45,6 +46,14 @@ export function UserMenu({ user }: { user: { name?: string | null } }) {
           <DropdownMenu.Label>{displayName}</DropdownMenu.Label>
         </DropdownMenu.Group>
         <DropdownMenu.Separator />
+        {accountLink && (
+          <DropdownMenu.Item
+            icon={ArrowSquareOut}
+            onClick={() => location.assign(accountLink.path)}
+          >
+            {accountLink.label}
+          </DropdownMenu.Item>
+        )}
         <DropdownMenu.Item icon={SignOut} onClick={() => void handleSignOut()}>
           Sign out
         </DropdownMenu.Item>

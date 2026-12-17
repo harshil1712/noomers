@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vite-plus/test";
-import { collectRequestHandler } from "../worker/analytics/collect";
+import { collectRequestHandler, type CollectionGate } from "../worker/analytics/collect";
 import { handleCollectRequest } from "../worker/routes/collect";
 import { resetVisitorSaltCacheForTests } from "../worker/analytics/visitor-salt";
 import { createSiteEventsStub } from "../worker/__testutils__/site-events";
@@ -276,7 +276,12 @@ describe("collect endpoint", () => {
     // A gate denial is indistinguishable from any other dropped hit.
     expect(response.status).toBe(200);
     expect(response.headers.get("x-noomers-dropped")).toBe("1");
-    expect(gate).toHaveBeenCalledWith({ siteKey: SITE_KEY, ownerId: "owner-1" });
+    expect(gate).toHaveBeenCalledWith({
+      siteKey: SITE_KEY,
+      ownerId: "owner-1",
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
     expect(mockEnv.DB.prepare).not.toHaveBeenCalledWith(expect.stringContaining("visitor_salts"));
     expect(mockEnv.DB.batch).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
@@ -334,7 +339,12 @@ describe("collect endpoint", () => {
     expect(resolved.status).toBe(200);
     expect(resolved.headers.get("x-noomers-dropped")).toBe("1");
     await Promise.all(registered);
-    expect(gate).toHaveBeenCalledWith({ siteKey: SITE_KEY, ownerId: null });
+    expect(gate).toHaveBeenCalledWith({
+      siteKey: SITE_KEY,
+      ownerId: null,
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
     expect(ownerlessEnv.DB.prepare).not.toHaveBeenCalledWith(
       expect.stringContaining("visitor_salts"),
     );
@@ -357,6 +367,94 @@ describe("collect endpoint", () => {
     expect(siteEventsRecord).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["", "pageview"],
+    ["&en=engagement", "custom"],
+    ["&et=engagement&e=0&sd=1", "engagement"],
+  ] as const)(
+    "the gate sees the resolved event type %s → %s and keeps its release unused",
+    async (extraParams, expected) => {
+      const release = vi.fn(async () => {});
+      const gate: CollectionGate = async (input) => {
+        expect(input.eventType).toBe(expected);
+        input.onIngestFailure(release);
+        return true;
+      };
+      const request = new Request(
+        `https://example.com/collect?sid=example.com&p=/test&h=example.com&r=${extraParams}`,
+        {
+          method: "POST",
+          headers: {
+            "user-agent": browserUserAgent,
+            "sec-ch-ua": '"Chromium";v="120"',
+          },
+        },
+      );
+
+      const response = await collectRequestHandler(request, mockEnv, {}, "domain", gate);
+
+      expect(response.status).toBe(200);
+      expect(siteEventsRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ event_type: expected }),
+      );
+      // No pipeline locally — ingest counts as delivered, so no cleanup runs.
+      expect(release).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["salt", "send", "realtime", "ok", "release throws"] as const)(
+    "an admitted event runs gate cleanup only when it never reaches storage: %s",
+    async (kind) => {
+      const send = vi.fn();
+      if (kind === "send" || kind === "release throws") {
+        send.mockRejectedValue(new Error("pipeline down"));
+      } else {
+        send.mockResolvedValue(undefined);
+      }
+      if (kind === "realtime") {
+        siteEventsRecord.mockRejectedValueOnce(new Error("durable object down"));
+      }
+      if (kind === "salt") {
+        mockEnv.DB.batch.mockRejectedValueOnce(new Error("salt down"));
+      }
+      const release = vi.fn(async () => {
+        if (kind === "release throws") throw new Error("cleanup failed");
+      });
+      const gate: CollectionGate = async (input) => {
+        input.onIngestFailure(release);
+        return true;
+      };
+      const env = { ...mockEnv, EVENT_STREAM: { send } };
+      const request = new Request(
+        "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+        { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+      );
+
+      const response = await collectRequestHandler(request, env, {}, "domain", gate);
+
+      expect(response.status).toBe(kind === "ok" ? 200 : 500);
+      const shouldRelease = kind === "salt" || kind === "send" || kind === "release throws";
+      expect(release).toHaveBeenCalledTimes(shouldRelease ? 1 : 0);
+      // Confirmed ingest never releases, even when realtime then fails.
+      if (kind === "realtime") expect(send).toHaveBeenCalledOnce();
+    },
+  );
+
+  test("a missing SITE_EVENTS binding fails closed before the gate runs", async () => {
+    const gate = vi.fn().mockResolvedValue(true);
+    const env = { ...mockEnv, SITE_EVENTS: undefined };
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = await collectRequestHandler(request, env, {}, "domain", gate);
+
+    expect(response.status).toBe(500);
+    expect(gate).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
   test("a trusted server-token request with a foreign host still hits the gate", async () => {
     const gate = vi.fn().mockResolvedValue(true);
     const env = { ...mockEnv, SERVER_EVENTS_TOKEN: "secret-token" };
@@ -373,7 +471,12 @@ describe("collect endpoint", () => {
     const response = await collectRequestHandler(request, env, {}, "domain", gate);
 
     expect(response.status).toBe(200);
-    expect(gate).toHaveBeenCalledWith({ siteKey: SITE_KEY, ownerId: "owner-1" });
+    expect(gate).toHaveBeenCalledWith({
+      siteKey: SITE_KEY,
+      ownerId: "owner-1",
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
     expect(siteEventsRecord).toHaveBeenCalledOnce();
   });
 

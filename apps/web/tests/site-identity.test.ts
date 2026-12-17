@@ -600,13 +600,23 @@ describe("optional collection gate", () => {
     // A gate denial is a silent drop, indistinguishable from a bot drop.
     expect(denied.status).toBe(200);
     expect(denied.headers.get("x-noomers-dropped")).toBe("1");
-    expect(gate).toHaveBeenCalledWith({ siteKey: a.siteKey, ownerId: a.userId });
+    expect(gate).toHaveBeenCalledWith({
+      siteKey: a.siteKey,
+      ownerId: a.userId,
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
     expect(send).not.toHaveBeenCalled();
     expect(await pageviews(a.siteKey)).toBe(0);
 
     const allowed = await gated.fetch(collectRequest(b.trackerId, domain), streamEnv, ctx);
     expect(allowed.status).toBe(200);
-    expect(gate).toHaveBeenCalledWith({ siteKey: b.siteKey, ownerId: b.userId });
+    expect(gate).toHaveBeenCalledWith({
+      siteKey: b.siteKey,
+      ownerId: b.userId,
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
     expect(send).toHaveBeenCalledOnce();
     expect(await pageviews(b.siteKey)).toBe(1);
   });
@@ -675,7 +685,12 @@ describe("optional collection gate", () => {
       createExecutionContext(),
     );
     expect(denied.headers.get("x-noomers-dropped")).toBe("1");
-    expect(gate).toHaveBeenCalledWith({ siteKey, ownerId: null });
+    expect(gate).toHaveBeenCalledWith({
+      siteKey,
+      ownerId: null,
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
     expect(send).not.toHaveBeenCalled();
     expect(await pageviews(siteKey)).toBe(0);
     const normal = await defaultApp.fetch(

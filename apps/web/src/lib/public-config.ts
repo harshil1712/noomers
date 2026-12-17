@@ -20,6 +20,18 @@ const dashboardSchema = z.object({
   accountDeletionEnabled: z.boolean(),
   apiKeysEnabled: z.boolean(),
   siteIconsEnabled: z.boolean(),
+  // One bad link must not disable the rest of the dashboard flags.
+  accountLink: z.catch(
+    z.optional(
+      z.nullable(
+        z.object({
+          label: z.string().check(z.trim(), z.minLength(1), z.maxLength(32)),
+          path: localPath,
+        }),
+      ),
+    ),
+    null,
+  ),
 });
 
 /** "Feature off" safe path until the response arrives. */
