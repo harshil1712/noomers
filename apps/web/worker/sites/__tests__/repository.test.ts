@@ -63,6 +63,7 @@ describe("SitesRepository", () => {
       timezone: "Etc/UTC",
       tracker_script_configuration: '{"form_submissions":true}',
       custom_properties: '["author","title"]',
+      collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
     });
 
     const site = await repository.get("EXAMPLE.COM", "owner-1");
@@ -83,6 +84,7 @@ describe("SitesRepository", () => {
       timezone: "Etc/UTC",
       tracker_script_configuration: "{}",
       custom_properties: "[]",
+      collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
     });
 
     await expect(repository.get("example.com", "owner-1")).rejects.toThrow("missing site_key");
@@ -94,12 +96,14 @@ describe("SitesRepository", () => {
       site_key: "key-1",
       domain: "example.com",
       matches: 1,
+      collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
     });
     await expect(repository.collectionStatus("EXAMPLE.COM")).resolves.toEqual({
       status: "active",
       siteKey: "key-1",
       domain: "example.com",
       ownerId: null,
+      collectionFilters: { allowedHostnames: [], blockedReferrerHosts: [] },
     });
     expect(bind).toHaveBeenCalledWith("example.com");
   });
@@ -118,6 +122,145 @@ describe("SitesRepository", () => {
       expected ?? { status: _name },
     );
     expect(bind).toHaveBeenCalledWith("example.com");
+  });
+
+  test.each(["domain", "tracker_id"] as const)(
+    "collection status selects and parses filters in %s identity mode",
+    async (mode) => {
+      first.mockResolvedValue({
+        tombstoned: 0,
+        site_key: "key-1",
+        domain: "example.com",
+        owner_id: "owner-1",
+        matches: 1,
+        collection_filters:
+          '{"allowedHostnames":["example.com"],"blockedReferrerHosts":["spam.example"]}',
+      });
+      const scoped = new SitesRepository({ prepare, batch } as unknown as D1Database, mode);
+
+      await expect(
+        scoped.collectionStatus(mode === "domain" ? "example.com" : "tracker-1"),
+      ).resolves.toEqual({
+        status: "active",
+        siteKey: "key-1",
+        domain: "example.com",
+        ownerId: "owner-1",
+        collectionFilters: {
+          allowedHostnames: ["example.com"],
+          blockedReferrerHosts: ["spam.example"],
+        },
+      });
+      expect(prepare).toHaveBeenCalledWith(expect.stringContaining("collection_filters"));
+    },
+  );
+
+  test("corrupt stored filters throw one generic error without raw JSON", async () => {
+    const corrupt = '{"allowedHostnames":"example.com","blockedReferrerHosts":[]}';
+    first.mockResolvedValue({
+      tombstoned: 0,
+      site_key: "key-1",
+      domain: "example.com",
+      owner_id: "owner-1",
+      matches: 1,
+      collection_filters: corrupt,
+    });
+
+    await expect(repository.collectionStatus("example.com")).rejects.toThrow(
+      /^Stored collection filters are invalid\.$/,
+    );
+    await expect(repository.collectionStatus("example.com")).rejects.not.toThrow(corrupt);
+  });
+
+  test.each([
+    ["null", null],
+    ["undefined", undefined],
+    ["empty", ""],
+    ["out-of-scope", '{"allowedHostnames":["other.example"],"blockedReferrerHosts":[]}'],
+    ["duplicate", '{"allowedHostnames":["example.com","example.com"],"blockedReferrerHosts":[]}'],
+    [
+      "noncanonical",
+      '{"allowedHostnames":["EXAMPLE.COM"],"blockedReferrerHosts":["WWW.spam.example"]}',
+    ],
+  ])("rejects %s stored filters without exposing contents", async (_name, stored) => {
+    first.mockResolvedValue({
+      tombstoned: 0,
+      site_key: "key-1",
+      domain: "example.com",
+      owner_id: "owner-1",
+      matches: 1,
+      collection_filters: stored,
+    });
+
+    await expect(repository.collectionStatus("example.com")).rejects.toThrow(
+      /^Stored collection filters are invalid\.$/,
+    );
+  });
+
+  test("the default stored policy resolves to fresh empty arrays", async () => {
+    first.mockResolvedValue({
+      tombstoned: 0,
+      site_key: "key-1",
+      domain: "example.com",
+      owner_id: "owner-1",
+      matches: 1,
+      collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
+    });
+
+    const firstStatus = await repository.collectionStatus("example.com");
+    const secondStatus = await repository.collectionStatus("example.com");
+    if (firstStatus.status !== "active" || secondStatus.status !== "active") {
+      throw new Error("expected active statuses");
+    }
+    expect(firstStatus.collectionFilters).toEqual({
+      allowedHostnames: [],
+      blockedReferrerHosts: [],
+    });
+    expect(firstStatus.collectionFilters.allowedHostnames).not.toBe(
+      secondStatus.collectionFilters.allowedHostnames,
+    );
+    expect(firstStatus.collectionFilters.blockedReferrerHosts).not.toBe(
+      secondStatus.collectionFilters.blockedReferrerHosts,
+    );
+    firstStatus.collectionFilters.allowedHostnames.push("polluted.example");
+    expect(secondStatus.collectionFilters.allowedHostnames).toEqual([]);
+  });
+
+  test("updateCollectionFilters uses a dedicated owner-scoped update", async () => {
+    run.mockResolvedValue({ success: true, meta: { changes: 1 } });
+    const filters = {
+      allowedHostnames: ["example.com"],
+      blockedReferrerHosts: ["spam.example"],
+    };
+
+    await expect(
+      repository.updateCollectionFilters(" EXAMPLE.COM ", " owner-1 ", filters),
+    ).resolves.toBe(true);
+    const sql = prepare.mock.calls.at(-1)?.[0];
+    expect(sql).toContain("UPDATE sites SET collection_filters = ?, updated_at = ?");
+    expect(sql).not.toContain("timezone =");
+    expect(sql).not.toContain("tracker_script_configuration");
+    expect(bind).toHaveBeenCalledWith(
+      JSON.stringify(filters),
+      expect.any(String),
+      "example.com",
+      "owner-1",
+    );
+  });
+
+  test("updateCollectionFilters returns false for cross-owner or invalid domains", async () => {
+    run.mockResolvedValue({ success: true, meta: { changes: 0 } });
+    await expect(
+      repository.updateCollectionFilters("example.com", "owner-1", {
+        allowedHostnames: [],
+        blockedReferrerHosts: [],
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      repository.updateCollectionFilters("https://example.com", "owner-1", {
+        allowedHostnames: [],
+        blockedReferrerHosts: [],
+      }),
+    ).resolves.toBe(false);
   });
 
   test("reports unknown status for invalid domains without hitting D1", async () => {
@@ -143,6 +286,7 @@ describe("SitesRepository", () => {
         tracker_id: `tracker-${domain}`,
         timezone: "Etc/UTC",
         tracker_script_configuration: "{}",
+        collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
       })),
     });
 
@@ -177,6 +321,7 @@ describe("SitesRepository", () => {
       tracker_id: "tracker-1",
       timezone: "Etc/UTC",
       tracker_script_configuration: "{}",
+      collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
     });
 
     await expect(
@@ -198,6 +343,7 @@ describe("SitesRepository", () => {
         file_downloads: false,
       }),
       custom_properties: "[]",
+      collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
     };
     first.mockResolvedValue(existing);
 
@@ -226,6 +372,7 @@ describe("SitesRepository", () => {
       timezone: "Etc/UTC",
       tracker_script_configuration: "{}",
       custom_properties: "[]",
+      collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
     });
     const site = await repository.update("example.com", "owner-1", {});
     expect(site?.siteKey).toBe("key-1");

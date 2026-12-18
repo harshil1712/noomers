@@ -1,3 +1,4 @@
+import type { CollectionFilters } from "./collection-filters";
 export type CountRow =
   | [string | [string, string], number, number]
   | [string | [string, string], number];
@@ -69,7 +70,13 @@ export class DashboardApiError extends Error {
   }
 }
 
-async function request<T>(path: string, method: string, body?: Record<string, string>): Promise<T> {
+type DashboardMutationBody =
+  | { domain: string; timezone?: string }
+  | { timezone: string }
+  | { collectionFilters: CollectionFilters }
+  | { name: string; scope: ApiKey["scope"] };
+
+async function request<T>(path: string, method: string, body?: DashboardMutationBody): Promise<T> {
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "content-type": "application/json" };
@@ -83,7 +90,7 @@ async function request<T>(path: string, method: string, body?: Record<string, st
   return res.json() as Promise<T>;
 }
 
-function post<T>(path: string, body: Record<string, string>) {
+function post<T>(path: string, body: DashboardMutationBody) {
   return request<T>(path, "POST", body);
 }
 
@@ -125,7 +132,12 @@ export const dashboardApi = {
   sites: () =>
     get<{
       sites: string[];
-      details: { domain: string; timezone: string; snippetSiteId?: string }[];
+      details: {
+        domain: string;
+        timezone: string;
+        snippetSiteId?: string;
+        collectionFilters?: CollectionFilters;
+      }[];
     }>(`${DASH}/sites`, {}),
   createSite: (domain: string, timezone?: string) =>
     post<{ domain: string; timezone: string; trackerId: string; snippetSiteId?: string }>(
@@ -137,6 +149,12 @@ export const dashboardApi = {
       `${DASH}/sites/${encodeURIComponent(domain)}`,
       "PATCH",
       { timezone },
+    ),
+  updateSiteFilters: (domain: string, collectionFilters: CollectionFilters) =>
+    request<{ domain: string; collectionFilters: CollectionFilters }>(
+      `${DASH}/sites/${encodeURIComponent(domain)}`,
+      "PATCH",
+      { collectionFilters },
     ),
   deleteSite: (domain: string) =>
     request<{ deleted: boolean }>(`${DASH}/sites/${encodeURIComponent(domain)}`, "DELETE"),

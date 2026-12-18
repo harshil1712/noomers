@@ -33,6 +33,13 @@ Hand-maintained SQL, applied by Alchemy on deploy (see `alchemy.run.ts`).
   and do not roll back to a pre-0010 worker without restoring the database;
   the tombstone table has no owner/tracker columns before this migration.
 
+- `0011_collection_filters.sql` — per-site JSON collection filters on `sites`
+  only (`collection_filters`): exact allowed page hostnames and blocked
+  referrer hosts. Owner dashboard patches rewrite the whole policy; corrupt
+  stored policies fail collection closed. The readiness schema marker remains
+  `0010` because rollback to a 0010 worker is data-compatible — the older
+  worker ignores this additive column.
+
 Migrations are append-only: add the next numbered file and never edit or
 rename one that any deployment has applied.
 

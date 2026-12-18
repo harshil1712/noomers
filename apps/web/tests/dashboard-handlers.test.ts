@@ -34,6 +34,7 @@ function siteDbStub(record: unknown = "row") {
                 timezone: "Etc/UTC",
                 tracker_script_configuration: "{}",
                 custom_properties: "[]",
+                collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
               }
             : record,
       }),

@@ -20,6 +20,7 @@ const activeSitesDatabase = {
       site_key: ACTIVE_SITE_KEY,
       domain: "example.com",
       matches: 1,
+      collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
     }),
   })),
   batch: vi
@@ -777,6 +778,7 @@ describe("collectRequestHandler", () => {
             site_key: ACTIVE_SITE_KEY,
             domain: "example.com",
             matches: 1,
+            collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
           }),
         })),
         batch: vi.fn().mockRejectedValue(new Error("D1 offline")),
@@ -832,7 +834,13 @@ describe("collectRequestHandler", () => {
             .mockResolvedValue(
               sql.includes("visitor_salts")
                 ? { salt: "warm-salt" }
-                : { tombstoned: 0, site_key: ACTIVE_SITE_KEY, domain: "example.com", matches: 1 },
+                : {
+                    tombstoned: 0,
+                    site_key: ACTIVE_SITE_KEY,
+                    domain: "example.com",
+                    matches: 1,
+                    collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
+                  },
             ),
         })),
         batch: vi.fn(),
@@ -1249,6 +1257,7 @@ describe("hostname allowlist", () => {
             site_key: ACTIVE_SITE_KEY,
             domain: "example.com",
             matches: 1,
+            collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
           })),
         })),
         batch: vi

@@ -39,4 +39,26 @@ describe("GET /api/health/ready before migrations", () => {
       checks: { d1: { ok: false } },
     });
   });
+
+  test("reports degraded on the 0010 schema before collection filters, then ready after upgrade", async () => {
+    const filters = migrations.findIndex((m) => m.name === "0011_collection_filters.sql");
+    expect(filters).toBeGreaterThan(0);
+    await applyD1Migrations(env.DB, migrations.slice(0, filters));
+
+    const before = await SELF.fetch("https://analytics.example/api/health/ready");
+    expect(before.status).toBe(503);
+    await expect(before.json()).resolves.toEqual({
+      status: "degraded",
+      checks: { d1: { ok: false } },
+    });
+
+    await applyD1Migrations(env.DB, migrations);
+    const after = await SELF.fetch("https://analytics.example/api/health/ready");
+    expect(after.status).toBe(200);
+    await expect(after.json()).resolves.toEqual({
+      status: "ready",
+      checks: { d1: { ok: true } },
+    });
+    expect(after.headers.get("x-noomers-registry")).toBe("0010");
+  });
 });

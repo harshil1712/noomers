@@ -1,3 +1,10 @@
+import { z } from "zod";
+import {
+  emptyCollectionFilters,
+  normalizeCollectionFilters,
+  type CollectionFilters,
+} from "../../src/lib/collection-filters";
+
 export interface TrackerScriptConfiguration {
   installation_type: "wordpress" | "manual" | "gtm" | null;
   track_404_pages: boolean;
@@ -17,6 +24,7 @@ export interface Site {
   timezone: string;
   customProperties: string[];
   trackerScriptConfiguration: TrackerScriptConfiguration;
+  collectionFilters: CollectionFilters;
 }
 
 interface SiteRow {
@@ -26,12 +34,19 @@ interface SiteRow {
   timezone: string;
   custom_properties?: string;
   tracker_script_configuration: string;
+  collection_filters: string;
 }
 
 export type SiteIdentityMode = "domain" | "tracker_id";
 
 export type SiteCollectionStatus =
-  | { status: "active"; siteKey: string; domain: string; ownerId: string | null }
+  | {
+      status: "active";
+      siteKey: string;
+      domain: string;
+      ownerId: string | null;
+      collectionFilters: CollectionFilters;
+    }
   | { status: "deleted" }
   | { status: "unknown" };
 
@@ -41,10 +56,19 @@ interface SiteCollectionStatusRow {
   domain: string | null;
   owner_id: string | null;
   matches?: number;
+  collection_filters: string | null;
 }
 
 export class SiteLimitError extends Error {}
 export class SiteConflictError extends Error {}
+export class InvalidTimezoneError extends Error {}
+
+export const collectionFiltersSchema = z
+  .object({
+    allowedHostnames: z.array(z.string()),
+    blockedReferrerHosts: z.array(z.string()),
+  })
+  .strict();
 
 const DEFAULT_TRACKER_CONFIGURATION: TrackerScriptConfiguration = {
   installation_type: null,
@@ -66,12 +90,36 @@ export function normalizeDomain(value: string): string {
   return domain;
 }
 
+const INVALID_STORED_FILTERS = "Stored collection filters are invalid.";
+const defaultPolicy = JSON.stringify(emptyCollectionFilters());
+
+/** Parse a stored policy without exposing its raw JSON in errors. Corrupt or
+ * non-canonical data is invalid because collection must fail closed. */
+function parseStoredCollectionFilters(
+  serialized: string | null,
+  domain: string,
+): CollectionFilters {
+  if (serialized === defaultPolicy) return emptyCollectionFilters();
+  try {
+    if (serialized) {
+      const input = collectionFiltersSchema.parse(JSON.parse(serialized));
+      const result = normalizeCollectionFilters(input, domain);
+      if (result.ok && JSON.stringify(result.filters) === JSON.stringify(input)) {
+        return result.filters;
+      }
+    }
+  } catch {
+    /* Never expose stored policy contents. */
+  }
+  throw new Error(INVALID_STORED_FILTERS);
+}
+
 function normalizeTimezone(value?: string): string {
   const timezone = value?.trim() || "Etc/UTC";
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
   } catch {
-    throw new Error("A valid IANA timezone is required.");
+    throw new InvalidTimezoneError("A valid IANA timezone is required.");
   }
   return timezone;
 }
@@ -121,6 +169,7 @@ function toSite(row: SiteRow): Site {
     timezone: row.timezone,
     customProperties,
     trackerScriptConfiguration: mergeTrackerConfiguration(DEFAULT_TRACKER_CONFIGURATION, stored),
+    collectionFilters: parseStoredCollectionFilters(row.collection_filters, row.domain),
   };
 }
 
@@ -146,7 +195,7 @@ export class SitesRepository {
     const owner = this.owner(ownerId);
     const row = await this.database
       .prepare(
-        `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration,
+        `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration, collection_filters,
                     COALESCE((
                         SELECT json_group_array(property) FROM (
                             SELECT property FROM custom_properties
@@ -171,7 +220,8 @@ export class SitesRepository {
                       EXISTS(SELECT 1 FROM site_tombstones WHERE tracker_id = ?1) AS tombstoned,
                       (SELECT site_key FROM sites WHERE tracker_id = ?1) AS site_key,
                       (SELECT domain FROM sites WHERE tracker_id = ?1) AS domain,
-                      (SELECT owner_id FROM sites WHERE tracker_id = ?1) AS owner_id`,
+                      (SELECT owner_id FROM sites WHERE tracker_id = ?1) AS owner_id,
+                      (SELECT collection_filters FROM sites WHERE tracker_id = ?1) AS collection_filters`,
         )
         .bind(sid)
         .first<SiteCollectionStatusRow>();
@@ -182,6 +232,7 @@ export class SitesRepository {
         siteKey: row.site_key,
         domain: row.domain,
         ownerId: row.owner_id ?? null,
+        collectionFilters: parseStoredCollectionFilters(row.collection_filters, row.domain),
       };
     }
     let normalized: string;
@@ -197,6 +248,7 @@ export class SitesRepository {
                     (SELECT site_key FROM sites WHERE domain = ?1) AS site_key,
                     (SELECT domain FROM sites WHERE domain = ?1) AS domain,
                     (SELECT owner_id FROM sites WHERE domain = ?1) AS owner_id,
+                    (SELECT collection_filters FROM sites WHERE domain = ?1) AS collection_filters,
                     (SELECT COUNT(*) FROM sites WHERE domain = ?1) AS matches`,
       )
       .bind(normalized)
@@ -210,6 +262,7 @@ export class SitesRepository {
       siteKey: row.site_key,
       domain: row.domain,
       ownerId: row.owner_id ?? null,
+      collectionFilters: parseStoredCollectionFilters(row.collection_filters, row.domain),
     };
   }
 
@@ -226,7 +279,7 @@ export class SitesRepository {
     const operator = input.before ? "<" : ">";
     const direction = input.before ? "DESC" : "ASC";
     const statement = this.database.prepare(
-      `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration,
+      `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration, collection_filters,
                 COALESCE((
                     SELECT json_group_array(property) FROM (
                         SELECT property FROM custom_properties
@@ -286,6 +339,7 @@ export class SitesRepository {
         DEFAULT_TRACKER_CONFIGURATION,
         input.trackerScriptConfiguration,
       ),
+      collectionFilters: emptyCollectionFilters(),
     };
     const result = await this.database
       .prepare(
@@ -364,6 +418,7 @@ export class SitesRepository {
         current.trackerScriptConfiguration,
         input.trackerScriptConfiguration,
       ),
+      collectionFilters: current.collectionFilters,
     };
     const result = await this.database
       .prepare(
@@ -379,6 +434,30 @@ export class SitesRepository {
       )
       .run();
     return Number(result.meta.changes || 0) > 0 ? next : null;
+  }
+
+  /** Owner-scoped traffic-filter update. Dedicated so timezone and tracker
+   * configuration can never be clobbered by a filters patch. */
+  async updateCollectionFilters(
+    domain: string,
+    ownerId: string,
+    filters: CollectionFilters,
+  ): Promise<boolean> {
+    let normalized: string;
+    try {
+      normalized = normalizeDomain(domain);
+    } catch {
+      return false;
+    }
+    const owner = this.owner(ownerId);
+    const result = await this.database
+      .prepare(
+        `UPDATE sites SET collection_filters = ?, updated_at = ?
+                 WHERE domain = ? AND owner_id = ?`,
+      )
+      .bind(JSON.stringify(filters), new Date().toISOString(), normalized, owner)
+      .run();
+    return Number(result.meta.changes || 0) > 0;
   }
 
   /** Atomically tombstone and delete only an owned site. Returns the deleted site's key. */

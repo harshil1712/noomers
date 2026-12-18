@@ -7,7 +7,7 @@ export async function handleReadiness(env: Env): Promise<Response> {
 
   try {
     await env.DB.prepare(
-      "SELECT site_key, tracker_id, owner_id FROM sites UNION ALL SELECT site_key, tracker_id, owner_id FROM site_tombstones LIMIT 1",
+      "SELECT site_key, tracker_id, owner_id, collection_filters FROM sites UNION ALL SELECT site_key, tracker_id, owner_id, NULL AS collection_filters FROM site_tombstones LIMIT 1",
     ).first();
     checks.d1 = { ok: true };
   } catch (e) {

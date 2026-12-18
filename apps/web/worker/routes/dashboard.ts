@@ -11,6 +11,7 @@ import {
 } from "../analytics/stats-api";
 import type { R2SQLAPI, SessionDimension, SessionMetricsRow } from "../analytics/r2-sql";
 import { SitesRepository, type SiteIdentityMode } from "../sites/repository";
+import { hasCollectionFilters } from "../../src/lib/collection-filters";
 import { GoalsRepository, type GoalType } from "../goals/repository";
 import { createDashboardSite, updateDashboardSite, deleteDashboardSite } from "./dashboard-sites";
 import { listApiKeys, createApiKey, revokeApiKey } from "./dashboard-api-keys";
@@ -168,9 +169,15 @@ export async function listSites(c: Ctx) {
   });
   return Response.json({
     sites: sites.map(({ domain }) => domain),
-    details: sites.map(({ domain, timezone, trackerId }) => {
-      const detail = { domain, timezone };
-      return c.siteIdentityMode === "tracker_id" ? { ...detail, snippetSiteId: trackerId } : detail;
+    details: sites.map(({ domain, timezone, trackerId, collectionFilters }) => {
+      const filtered = hasCollectionFilters(collectionFilters);
+      const tracked = c.siteIdentityMode === "tracker_id";
+      if (filtered && tracked) {
+        return { domain, timezone, collectionFilters, snippetSiteId: trackerId };
+      }
+      if (filtered) return { domain, timezone, collectionFilters };
+      if (tracked) return { domain, timezone, snippetSiteId: trackerId };
+      return { domain, timezone };
     }),
   });
 }

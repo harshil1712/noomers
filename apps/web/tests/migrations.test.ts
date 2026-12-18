@@ -41,6 +41,7 @@ describe("D1 migration baseline", () => {
     expect(tombstoneColumns.results.map((r) => r.name)).toContain("site_key");
 
     expect(siteColumns.results.map((r) => r.name)).toContain("owner_id");
+    expect(siteColumns.results.map((r) => r.name)).toContain("collection_filters");
 
     const siteIndexes = await env.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sites'",
@@ -58,10 +59,16 @@ describe("D1 migration baseline", () => {
     await env.DB.prepare("INSERT INTO sites (domain, tracker_id, timezone) VALUES (?, ?, ?)")
       .bind(domain, "tracker-1", "Etc/UTC")
       .run();
-    const site = await env.DB.prepare("SELECT site_key FROM sites WHERE domain = ?")
+    const site = await env.DB.prepare(
+      "SELECT site_key, collection_filters FROM sites WHERE domain = ?",
+    )
       .bind(domain)
-      .first<{ site_key: string }>();
+      .first<{ site_key: string; collection_filters: string }>();
     expect(site?.site_key).toBe(domain);
+    expect(JSON.parse(site?.collection_filters ?? "{}")).toEqual({
+      allowedHostnames: [],
+      blockedReferrerHosts: [],
+    });
 
     await env.DB.prepare("INSERT INTO site_tombstones (domain) VALUES (?)")
       .bind(`dead-${domain}`)
@@ -70,6 +77,18 @@ describe("D1 migration baseline", () => {
       .bind(`dead-${domain}`)
       .first<{ site_key: string }>();
     expect(tombstone?.site_key).toBe(`dead-${domain}`);
+  });
+
+  test("collection_filters rejects malformed JSON at the database boundary", async () => {
+    const domain = `badjson${crypto.randomUUID().slice(0, 8)}.dev`;
+    await env.DB.prepare("INSERT INTO sites (domain, tracker_id, timezone) VALUES (?, ?, ?)")
+      .bind(domain, "tracker-bad-json", "Etc/UTC")
+      .run();
+    await expect(
+      env.DB.prepare("UPDATE sites SET collection_filters = ? WHERE domain = ?")
+        .bind("not-json", domain)
+        .run(),
+    ).rejects.toThrow();
   });
 
   test("site deletion records a tombstone with its site_key", async () => {

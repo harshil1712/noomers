@@ -3,6 +3,7 @@ import { collectRequestHandler, type CollectionGate } from "../worker/analytics/
 import { handleCollectRequest } from "../worker/routes/collect";
 import { resetVisitorSaltCacheForTests } from "../worker/analytics/visitor-salt";
 import { createSiteEventsStub } from "../worker/__testutils__/site-events";
+import type { CollectionFilters } from "../src/lib/collection-filters";
 
 const { stub: siteEventsStub, namespace: siteEventsNamespace } = createSiteEventsStub();
 const siteEventsRecord = siteEventsStub.record;
@@ -32,6 +33,7 @@ describe("collect endpoint", () => {
             domain: "example.com",
             owner_id: "owner-1",
             matches: 1,
+            collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
           }),
         })),
         batch: vi
@@ -315,6 +317,7 @@ describe("collect endpoint", () => {
             domain: "example.com",
             owner_id: null,
             matches: 1,
+            collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
           }),
         })),
         batch: vi.fn().mockResolvedValue([]),
@@ -565,6 +568,7 @@ describe("page hostname normalization", () => {
           site_key: SITE_KEY,
           domain: "example.com",
           matches: 1,
+          collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
         }),
       })),
       batch: vi
@@ -646,6 +650,7 @@ describe("waitUntil registration at route entry", () => {
           site_key: SITE_KEY,
           domain: "example.com",
           matches: 1,
+          collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
         }),
       })),
       batch: vi
@@ -699,6 +704,231 @@ describe("waitUntil registration at route entry", () => {
     const res = await handleCollect(c);
     expect(res.status).toBe(500);
     await expect(waitUntilCalls[0]).resolves.toBeDefined();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe("per-site collection filters", () => {
+  const filtersEnv = (
+    collectionFilters: CollectionFilters | string,
+    options: { trackerId?: string } = {},
+  ) => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const env = {
+      SITE_EVENTS: siteEventsNamespace,
+      EVENT_STREAM: { send },
+      SERVER_EVENTS_TOKEN: "secret-token",
+      DB: {
+        prepare: vi.fn(() => ({
+          bind: vi.fn().mockReturnThis(),
+          first: vi.fn().mockResolvedValue({
+            tombstoned: 0,
+            site_key: SITE_KEY,
+            tracker_id: options.trackerId ?? "tracker-1",
+            domain: "example.com",
+            owner_id: "owner-1",
+            matches: 1,
+            collection_filters:
+              typeof collectionFilters === "string"
+                ? collectionFilters
+                : JSON.stringify(collectionFilters),
+          }),
+        })),
+        batch: vi
+          .fn()
+          .mockResolvedValue([
+            { results: [] },
+            { results: [{ salt: "test-salt" }] },
+            { results: [] },
+          ]),
+      },
+    };
+    return { env, send };
+  };
+
+  const filterRequest = (query: string, headers: Record<string, string> = {}) =>
+    new Request(`https://example.com/collect?${query}`, {
+      headers: {
+        "user-agent": browserUserAgent,
+        "sec-ch-ua": '"Chromium";v="120"',
+        ...headers,
+      },
+    });
+
+  const collect = async (
+    collectionFilters: CollectionFilters | string,
+    query = "sid=example.com&p=/test&h=example.com&r=&ht=1",
+    options: {
+      headers?: Record<string, string>;
+      mode?: "domain" | "tracker_id";
+      gate?: CollectionGate;
+    } = {},
+  ) => {
+    const { env, send } = filtersEnv(collectionFilters);
+    const gate = options.gate ?? vi.fn().mockResolvedValue(true);
+    const request = filterRequest(query, options.headers);
+    const response = await collectRequestHandler(request, env, {}, options.mode ?? "domain", gate);
+    return { response, send, gate, env };
+  };
+
+  const empty = { allowedHostnames: [], blockedReferrerHosts: [] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetVisitorSaltCacheForTests();
+  });
+
+  test("empty filters leave collection unchanged", async () => {
+    const { response, send, gate } = await collect(empty);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+    expect(gate).toHaveBeenCalledOnce();
+    expect(siteEventsRecord).toHaveBeenCalledOnce();
+  });
+
+  test("an exact allowed page host and matching origin are accepted", async () => {
+    const { response, send } = await collect(
+      { allowedHostnames: ["example.com", "www.example.com"], blockedReferrerHosts: [] },
+      "sid=example.com&p=/test&h=https%3A%2F%2Fwww.example.com&r=&ht=1",
+      { headers: { origin: "https://www.example.com" } },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  test("allowed host matching is case- and trailing-dot-insensitive but www-distinct", async () => {
+    const exact = await collect(
+      { allowedHostnames: ["www.example.com"], blockedReferrerHosts: [] },
+      "sid=example.com&p=/test&h=WWW.EXAMPLE.COM.&r=&ht=1",
+    );
+    expect(exact.response.headers.get("x-noomers-dropped")).toBeNull();
+    vi.clearAllMocks();
+
+    const distinct = await collect(
+      { allowedHostnames: ["example.com"], blockedReferrerHosts: [] },
+      "sid=example.com&p=/test&h=www.example.com&r=&ht=1",
+    );
+    expect(distinct.response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(distinct.send).not.toHaveBeenCalled();
+    expect(distinct.gate).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("allowlists require both the page host and a supplied origin to be listed", async () => {
+    const filters = { allowedHostnames: ["example.com"], blockedReferrerHosts: [] };
+    const noOrigin = await collect(filters);
+    expect(noOrigin.response.headers.get("x-noomers-dropped")).toBeNull();
+
+    const mismatchedOrigin = await collect(filters, undefined, {
+      headers: { origin: "https://www.example.com" },
+    });
+    expect(mismatchedOrigin.response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(mismatchedOrigin.send).not.toHaveBeenCalled();
+    expect(mismatchedOrigin.gate).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a bare host", "www.example.com"],
+    ["whitespace", "   "],
+    ["empty", ""],
+    ["an ftp scheme", "ftp://www.example.com"],
+    ["an unlisted subdomain", "https://docs.example.com"],
+  ])("a nonempty allowlist drops %s origins before the gate or stream", async (_name, origin) => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: ["example.com"], blockedReferrerHosts: [] },
+      undefined,
+      { headers: { origin } },
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("an unlisted subdomain is dropped even though it passes baseline host validation", async () => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: ["example.com"], blockedReferrerHosts: [] },
+      "sid=example.com&p=/test&h=docs.example.com&r=&ht=1",
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a bare host", "spam.example"],
+    ["an https URL", "https://spam.example/path?x=1"],
+    ["a dot-delimited subdomain", "https://deep.spam.example/"],
+    ["a scheme-relative URL", "//sub.spam.example/path"],
+  ])("blocked referrers drop %s", async (_name, referrer) => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: [], blockedReferrerHosts: ["spam.example"] },
+      `sid=example.com&p=/test&h=example.com&r=${encodeURIComponent(referrer)}&ht=1`,
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  test("blocked referrers require a dot boundary", async () => {
+    const { response, send } = await collect(
+      { allowedHostnames: [], blockedReferrerHosts: ["spam.example"] },
+      `sid=example.com&p=/test&h=example.com&r=${encodeURIComponent("https://notspam.example/")}&ht=1`,
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  test("self-referrals are ignored, including www variants", async () => {
+    const { response, send } = await collect(
+      { allowedHostnames: [], blockedReferrerHosts: ["example.com"] },
+      `sid=example.com&p=/test&h=www.example.com&r=${encodeURIComponent("https://example.com/in")}&ht=1`,
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  test("missing and malformed referrers are ignored", async () => {
+    for (const referrer of ["", "not a url", "ftp://spam.example/"]) {
+      const { response, send } = await collect(
+        { allowedHostnames: [], blockedReferrerHosts: ["spam.example"] },
+        `sid=example.com&p=/test&h=example.com&r=${encodeURIComponent(referrer)}&ht=1`,
+      );
+      expect(response.headers.get("x-noomers-dropped")).toBeNull();
+      expect(send).toHaveBeenCalledOnce();
+    }
+  });
+
+  test("the trusted server-token path bypasses collection filters", async () => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: ["only.example.com"], blockedReferrerHosts: ["spam.example"] },
+      "sid=example.com&p=/test&h=other.example&r=spam.example&ht=1",
+      { headers: { authorization: "Bearer secret-token" } },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+    expect(gate).toHaveBeenCalledOnce();
+  });
+
+  test("filters apply in tracker_id identity mode", async () => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: ["example.com"], blockedReferrerHosts: [] },
+      "sid=tracker-1&p=/test&h=www.example.com&r=&ht=1",
+      { mode: "tracker_id" },
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  test("corrupt stored filter data fails closed with 503 before the gate or stream", async () => {
+    const { response, send, gate } = await collect('{"allowedHostnames":"example.com"}');
+    expect(response.status).toBe(503);
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
     expect(siteEventsRecord).not.toHaveBeenCalled();
   });
 });

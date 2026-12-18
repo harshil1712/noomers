@@ -88,6 +88,8 @@ Server-side tracking is available through `@noomers/tracker`'s server entry. Lea
 
 `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.
 
+Owners can narrow future collection per site at **Settings → Sites → Traffic filters**. Allowed page hostnames are exact matches (`www.example.com` is distinct from `example.com`) and must be the registered site domain or one of its subdomains; leave the list empty for the default domain-plus-subdomains rule. Blocked referrer hostnames also block their dot-delimited subdomains, and referrals from the same host are ignored, with or without www. Both lists accept up to 15 canonical hostnames and affect only newly collected events. Server-tracker calls authenticated with `SERVER_EVENTS_TOKEN` bypass these filters.
+
 ## Local development
 
 ```bash

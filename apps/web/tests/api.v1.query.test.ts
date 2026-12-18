@@ -67,6 +67,7 @@ function context(
         site_key: SITE_KEY,
         tracker_id: "tracker-1",
         tracker_script_configuration: "{}",
+        collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
       },
     ),
     all: vi.fn().mockResolvedValue({ results: (overrides.goalRows as unknown[]) ?? [] }),

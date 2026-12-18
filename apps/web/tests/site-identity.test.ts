@@ -175,6 +175,7 @@ describe("tracker_id site identity mode", () => {
       siteKey: a.siteKey,
       domain,
       ownerId: a.userId,
+      collectionFilters: { allowedHostnames: [], blockedReferrerHosts: [] },
     });
     await expect(tracker.collectionStatus(domain)).resolves.toEqual({ status: "unknown" });
     await expect(tracker.collectionStatus("no-such-tracker")).resolves.toEqual({
@@ -376,6 +377,7 @@ describe("tracker_id site identity mode", () => {
       siteKey: b.siteKey,
       domain,
       ownerId: b.userId,
+      collectionFilters: { allowedHostnames: [], blockedReferrerHosts: [] },
     });
     const counts = (key: string) =>
       env.DB.prepare(

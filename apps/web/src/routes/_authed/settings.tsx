@@ -1,7 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useId, useState, type FormEvent, useRef } from "react";
-import { Badge, Banner, Button, Input, Loader, Select, Tabs, Text } from "@cloudflare/kumo";
-import { Copy, Plus } from "@phosphor-icons/react";
+import { useEffect, useId, useMemo, useState, type FormEvent, useRef } from "react";
+import {
+  Badge,
+  Banner,
+  Button,
+  Dialog,
+  Input,
+  InputArea,
+  Loader,
+  Select,
+  Tabs,
+  Text,
+} from "@cloudflare/kumo";
+import { Copy, Plus, X } from "@phosphor-icons/react";
 import { authClient, useSession } from "../../lib/auth-client";
 
 import { SettingsSection } from "../../components/settings-section";
@@ -15,7 +26,8 @@ import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FormError } from "../../components/form-error";
 import { dashboardApi, DashboardApiError, type ApiKey } from "../../lib/dashboard-api";
 import { usePublicConfig } from "../../lib/public-config";
-import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
+import { refreshSites, useSites as useSharedSites, type SiteInfo } from "../../lib/use-sites";
+import { normalizeCollectionFilters } from "../../lib/collection-filters";
 import {
   AddSiteDialog,
   displayZone,
@@ -324,6 +336,165 @@ function DeleteAccountSection({ hasPassword }: { hasPassword: boolean }) {
   );
 }
 
+function hostnameLines(value: string): string[] {
+  return value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function linesForHostnames(hostnames: string[] | undefined): string {
+  return (hostnames ?? []).join("\n");
+}
+
+/** Owner-facing editor for the two collection policies. The server remains
+ * authoritative; the shared normalizer gives the same validation inline. */
+function TrafficFiltersDialog({ site }: { site: SiteInfo }) {
+  const [open, setOpen] = useState(false);
+  const [allowed, setAllowed] = useState("");
+  const [blocked, setBlocked] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  const pages = useMemo(
+    () =>
+      normalizeCollectionFilters(
+        { allowedHostnames: hostnameLines(allowed), blockedReferrerHosts: [] },
+        site.domain,
+      ),
+    [allowed, site.domain],
+  );
+  const referrals = useMemo(
+    () =>
+      normalizeCollectionFilters({
+        allowedHostnames: [],
+        blockedReferrerHosts: hostnameLines(blocked),
+      }),
+    [blocked],
+  );
+  const allowedError = pages.ok ? undefined : pages.error;
+  const blockedError = referrals.ok ? undefined : referrals.error;
+
+  const changeOpen = (next: boolean) => {
+    if (saving && !next) return;
+    setOpen(next);
+    if (next) {
+      setAllowed(linesForHostnames(site.collectionFilters?.allowedHostnames));
+      setBlocked(linesForHostnames(site.collectionFilters?.blockedReferrerHosts));
+      setSaveError(null);
+    }
+  };
+
+  const save = async () => {
+    if (saving || !pages.ok || !referrals.ok) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await dashboardApi.updateSiteFilters(site.domain, {
+        allowedHostnames: pages.filters.allowedHostnames,
+        blockedReferrerHosts: referrals.filters.blockedReferrerHosts,
+      });
+      await refreshSites();
+      setOpen(false);
+      toast.success("Traffic filters saved", site.domain);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Couldn't save traffic filters.");
+      setAttempt((n) => n + 1);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={changeOpen}>
+      <Dialog.Trigger
+        render={
+          <Button variant="secondary" size="sm">
+            Traffic filters
+          </Button>
+        }
+      />
+      <Dialog size="lg" className="p-6">
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <Dialog.Title className="min-w-0 break-words">
+            Traffic filters for {site.domain}
+          </Dialog.Title>
+          <Dialog.Close
+            disabled={saving}
+            aria-label="Close"
+            render={(props) => (
+              <Button
+                {...props}
+                variant="ghost"
+                size="sm"
+                icon={<X size={16} />}
+                aria-label="Close"
+              />
+            )}
+          />
+        </div>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <Dialog.Description className="text-pretty">
+            Leave both fields empty to use the default domain and subdomain collection rules.
+            Changes apply only to future traffic.
+          </Dialog.Description>
+          <InputArea
+            label="Allowed page hostnames"
+            description="One exact hostname per line. www.example.com is different from example.com. Leave empty to allow the site domain and its subdomains."
+            value={allowed}
+            onValueChange={(value) => {
+              setAllowed(value);
+              setSaveError(null);
+            }}
+            error={allowedError}
+            disabled={saving}
+            rows={5}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={"example.com\nwww.example.com"}
+          />
+          <InputArea
+            label="Blocked referrer hostnames"
+            description="One hostname per line. Each entry also blocks its subdomains. Referrals from the same host are ignored, with or without www."
+            value={blocked}
+            onValueChange={(value) => {
+              setBlocked(value);
+              setSaveError(null);
+            }}
+            error={blockedError}
+            disabled={saving}
+            rows={5}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={"spam.example\nbad-referrer.example"}
+          />
+          <FormError message={saveError} attempt={attempt} />
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Dialog.Close disabled={saving} render={<Button variant="secondary">Cancel</Button>} />
+            <Button
+              variant="primary"
+              type="submit"
+              loading={saving}
+              disabled={saving || !pages.ok || !referrals.ok}
+            >
+              Save filters
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </Dialog.Root>
+  );
+}
+
 function SitesSettings() {
   const { sites, error: loadError, forbidden } = useSharedSites();
   const { dashboard } = usePublicConfig();
@@ -418,6 +589,7 @@ function SitesSettings() {
               >
                 Save timezone
               </Button>
+              <TrafficFiltersDialog site={site} />
               {dashboard.siteDeletionEnabled && (
                 <ConfirmDialog
                   title={`Delete ${site.domain}?`}

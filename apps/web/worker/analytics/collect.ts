@@ -7,6 +7,7 @@ const UAParser =
   (UAParserDefault as unknown as { UAParser?: typeof UAParserDefault }).UAParser ?? UAParserDefault;
 import { isDatacenterAsn, lacksChromeClientHints, shouldDropBot } from "./bot";
 import { shouldDropForeignHost } from "./hostname";
+import { shouldDropByFilters } from "../../src/lib/collection-filters";
 import { hasServerEventsToken } from "./server-token";
 import { maskBrowserVersion } from "../lib/utils";
 import { getDailyVisitorSalt } from "./visitor-salt";
@@ -740,6 +741,18 @@ export async function collectRequestHandler(
   }
 
   if (!trusted && shouldDropForeignHost(request, params.h ?? "", collectionStatus.domain)) {
+    return trackingPixelResponse({ dropped: true });
+  }
+
+  if (
+    !trusted &&
+    shouldDropByFilters(
+      collectionStatus.collectionFilters,
+      request.headers.get("origin"),
+      params.h ?? "",
+      params.r ?? "",
+    )
+  ) {
     return trackingPixelResponse({ dropped: true });
   }
 
