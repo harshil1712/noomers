@@ -50,26 +50,31 @@ describe("/api/dashboard/* auth", () => {
     expect(body.sites).toContain(domain);
   });
 
-  test("verified user → stats shape (Basin not configured errors or returns metrics)", async () => {
+  // Basin R2_SQL_* env vars are not configured in the test env, so requests
+  // that pass auth + site ownership reach sessionAnalyticsFactory, which
+  // throws BasinNotConfiguredError; app.onError maps that to this 500 body.
+  const BASIN_UNCONFIGURED = { error: "Something went wrong. Please try again." };
+
+  test("verified user → stats reaches the Basin query boundary", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain, { ownerId });
     const res = await SELF.fetch(`${BASE}/stats?site=${domain}&interval=7d`, {
       headers: { Cookie: cookie },
     });
-    // Basin env isn't configured in tests → getSessionMetrics hits the
-    // fetch seam; expect a JSON error or metric keys, never 401/403.
-    expect([200, 500]).toContain(res.status);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(BASIN_UNCONFIGURED);
   });
 
-  test("verified user → paths breakdown shape", async () => {
+  test("verified user → paths breakdown reaches the Basin query boundary", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain, { ownerId });
     const res = await SELF.fetch(`${BASE}/paths?site=${domain}&interval=7d&page=1`, {
       headers: { Cookie: cookie },
     });
-    expect([200, 500]).toContain(res.status);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(BASIN_UNCONFIGURED);
   });
 
   test("props requires event and key", async () => {
@@ -80,7 +85,7 @@ describe("/api/dashboard/* auth", () => {
     expect(res.status).toBe(400);
   });
 
-  test("goals list shape", async () => {
+  test("goals list reaches the Basin query boundary", async () => {
     const cookie = await authed();
     const domain = `d${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain, { ownerId });
@@ -88,11 +93,7 @@ describe("/api/dashboard/* auth", () => {
     const res = await SELF.fetch(`${BASE}/goals?site=${domain}&interval=7d`, {
       headers: { Cookie: cookie },
     });
-    // Basin isn't configured in tests; assert auth reached the handler
-    // and, when the backend replies, that the goals shape is right.
-    expect([200, 500]).toContain(res.status);
-    if (res.status !== 200) return;
-    const body = await res.json<{ goals: { name: string }[] }>();
-    expect(body.goals.map((g) => g.name)).toContain("signup");
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(BASIN_UNCONFIGURED);
   });
 });

@@ -1,9 +1,11 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { SELF } from "cloudflare:test";
+import { SELF, env } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { migrate, seedSite, seedGoal, seedApiKey, seedUser } from "./helpers";
+import { MAX_GOALS_PER_SITE } from "../worker/goals/repository";
 
 let sitesKey = "";
+let ownerId = "";
 
 function request(path: string, method = "GET", body?: unknown) {
   return SELF.fetch(`https://analytics.example${path}`, {
@@ -19,7 +21,7 @@ function request(path: string, method = "GET", body?: unknown) {
 describe("Plausible Sites goals API", () => {
   beforeAll(async () => {
     await migrate();
-    const ownerId = await seedUser();
+    ownerId = await seedUser();
     sitesKey = await seedApiKey("sites", ownerId);
     await seedSite("goals.example", { ownerId });
     await seedGoal("goals.example", {
@@ -78,6 +80,40 @@ describe("Plausible Sites goals API", () => {
       display_name: "Visit /register",
       page_path: "/register",
       event_name: null,
+    });
+  });
+
+  test("rejects a goal beyond the per-site limit", async () => {
+    await seedSite("capped.example", { ownerId });
+    const filler = Array.from({ length: MAX_GOALS_PER_SITE }, (_, i) =>
+      env.DB.prepare(
+        `INSERT INTO goals (id, site_id, name, type, value, custom_props) VALUES (?, ?, ?, 'event', ?, '{}')`,
+      ).bind(crypto.randomUUID(), "capped.example", `cap-${i}`, `cap-${i}`),
+    );
+    await env.DB.batch(filler);
+
+    const response = await request("/api/v1/sites/goals", "PUT", {
+      site_id: "capped.example",
+      goal_type: "event",
+      event_name: "overflow",
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: `A site can have at most ${MAX_GOALS_PER_SITE} goals.`,
+    });
+  });
+
+  test("rejects an event goal without an event_name", async () => {
+    const response = await request("/api/v1/sites/goals", "PUT", {
+      site_id: "goals.example",
+      goal_type: "event",
+      display_name: "   ",
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "event_name is required.",
     });
   });
 

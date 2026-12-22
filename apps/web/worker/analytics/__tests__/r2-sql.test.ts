@@ -7,34 +7,50 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "caches", { value: {}, writable: true, configurable: true });
 });
 
+function successResponse(rows: unknown[]) {
+  return new Response(JSON.stringify({ success: true, result: { rows } }), { status: 200 });
+}
+
+function createR2SqlApi(
+  rows: unknown[],
+  options: {
+    account?: string;
+    bucket?: string;
+    token?: string;
+    table?: string;
+    importTable?: string;
+    fetcher?: ReturnType<typeof vi.fn>;
+  } = {},
+) {
+  const fetcher = options.fetcher ?? vi.fn().mockResolvedValue(successResponse(rows));
+  const api = new R2SQLAPI(
+    options.account ?? "account",
+    options.bucket ?? "bucket",
+    options.token ?? "token",
+    options.table ?? "analytics.events",
+    fetcher as typeof fetch,
+    options.importTable,
+  );
+  const bodyOf = (index = 0) =>
+    JSON.parse(String((fetcher.mock.calls[index][1] as RequestInit).body));
+  const queryOf = (index = 0): string => bodyOf(index).query as string;
+  return { api, fetcher, bodyOf, queryOf };
+}
+
 describe("R2SQLAPI", () => {
   test("builds a 30-minute session query and maps summary metrics", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: {
-            rows: [
-              {
-                views: "12",
-                events: "16",
-                visitors: 5,
-                visits: "7",
-                bounces: "2",
-                average_visit_duration: "64.5",
-              },
-            ],
-          },
-        }),
-        { status: 200 },
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account/id",
-      "events bucket",
-      "secret-token",
-      "analytics.events",
-      fetcher as typeof fetch,
+    const { api, fetcher, bodyOf } = createR2SqlApi(
+      [
+        {
+          views: "12",
+          events: "16",
+          visitors: 5,
+          visits: "7",
+          bounces: "2",
+          average_visit_duration: "64.5",
+        },
+      ],
+      { account: "account/id", bucket: "events bucket", token: "secret-token" },
     );
 
     const metrics = await api.getSessionMetrics(
@@ -62,8 +78,7 @@ describe("R2SQLAPI", () => {
         },
       }),
     );
-    const request = fetcher.mock.calls[0][1] as RequestInit;
-    const requestBody = JSON.parse(String(request.body));
+    const requestBody = bodyOf();
     expect(requestBody.warehouse).toBe("account/id_events bucket");
     const query = requestBody.query as string;
     expect(query).toContain("FROM analytics.events");
@@ -81,17 +96,9 @@ describe("R2SQLAPI", () => {
 
   test("calls the injected fetcher with the global receiver, not the R2SQLAPI instance", async () => {
     const fetcher = vi.fn(function (_url: string | Request | URL, _init?: RequestInit) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ success: true, result: { rows: [] } }), { status: 200 }),
-      );
+      return Promise.resolve(successResponse([]));
     });
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, bodyOf } = createR2SqlApi([], { fetcher });
 
     await api.query("SELECT 1");
 
@@ -106,8 +113,7 @@ describe("R2SQLAPI", () => {
         },
       }),
     );
-    const request = fetcher.mock.calls[0][1] as RequestInit;
-    const requestBody = JSON.parse(String(request.body));
+    const requestBody = bodyOf();
     expect(requestBody).toEqual({
       warehouse: "account_bucket",
       query: "SELECT 1",
@@ -115,18 +121,7 @@ describe("R2SQLAPI", () => {
   });
 
   test("returns zeroes when the query has no rows", async () => {
-    const fetcher = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ success: true, result: { rows: [] } }), { status: 200 }),
-      );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api } = createR2SqlApi([]);
 
     await expect(
       api.getSessionMetrics(
@@ -145,33 +140,17 @@ describe("R2SQLAPI", () => {
   });
 
   test("builds session-aware dimension breakdowns", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: {
-            rows: [
-              {
-                dimension: "/pricing",
-                views: "8",
-                events: "10",
-                visitors: "4",
-                visits: "5",
-                bounces: "2",
-                average_visit_duration: "35.5",
-              },
-            ],
-          },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([
+      {
+        dimension: "/pricing",
+        views: "8",
+        events: "10",
+        visitors: "4",
+        visits: "5",
+        bounces: "2",
+        average_visit_duration: "35.5",
+      },
+    ]);
 
     await expect(
       api.getSessionBreakdown(
@@ -195,8 +174,7 @@ describe("R2SQLAPI", () => {
       ],
     });
 
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain("hostname = 'example.com'");
     expect(query).toContain("pathname AS dimension");
     expect(query).toContain(
@@ -210,23 +188,9 @@ describe("R2SQLAPI", () => {
   });
 
   test("builds lightweight aggregate queries for basic metrics", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: {
-            rows: [{ dimension: "/pricing", visitors: "4", views: "8", events: "10" }],
-          },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([
+      { dimension: "/pricing", visitors: "4", views: "8", events: "10" },
+    ]);
 
     await expect(
       api.getBasicMetrics(
@@ -247,8 +211,7 @@ describe("R2SQLAPI", () => {
       ],
     });
 
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain("received_at >= '2026-08-01T10:15:00.250Z'");
     expect(query).toContain("received_at < '2026-08-01T12:05:00.750Z'");
     expect(query).toContain("hostname = 'example.com'");
@@ -257,21 +220,7 @@ describe("R2SQLAPI", () => {
   });
 
   test("renders Stats API filter operators", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [] },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
 
     await api.getBasicMetrics(
       "example.com",
@@ -285,8 +234,7 @@ describe("R2SQLAPI", () => {
       "event:page",
     );
 
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain("pathname AS dimension");
     expect(query).toContain("hostname NOT IN ('internal.example', 'preview.example')");
     expect(query).toContain("strpos(pathname, 'pricing') > 0 OR strpos(pathname, 'plans') > 0");
@@ -294,21 +242,7 @@ describe("R2SQLAPI", () => {
   });
 
   test("uses visit start for session time buckets", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [] },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
 
     await api.getSessionBreakdown(
       "example.com",
@@ -317,28 +251,13 @@ describe("R2SQLAPI", () => {
       {},
       "time:hour",
     );
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain("date_trunc('hour', event_ts) AS dimension");
     expect(query).toContain("date_trunc('hour', visit_start) AS dimension");
   });
 
   test("uses explicit UTC boundaries for reporting-timezone buckets", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [] },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
 
     await api.getSessionBreakdown(
       "example.com",
@@ -354,8 +273,7 @@ describe("R2SQLAPI", () => {
         },
       ],
     );
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain("WHEN event_ts >= TRY_CAST('2026-03-08T08:00:00.000Z' AS TIMESTAMP)");
     expect(query).toContain("event_ts < TRY_CAST('2026-03-09T07:00:00.000Z' AS TIMESTAMP)");
     expect(query).toContain("THEN '2026-03-08'");
@@ -363,23 +281,9 @@ describe("R2SQLAPI", () => {
   });
 
   test("renders server-side bounded pagination and count for basic metrics", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: {
-            rows: [{ dimension: "/two", visitors: "5", views: "8", events: "9", total_rows: "3" }],
-          },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([
+      { dimension: "/two", visitors: "5", views: "8", events: "9", total_rows: "3" },
+    ]);
 
     const result = await api.getBasicMetrics(
       "example.com",
@@ -399,8 +303,7 @@ describe("R2SQLAPI", () => {
       rows: [{ dimension: "/two", visitors: 5, views: 8, events: 9 }],
       totalRows: 3,
     });
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain("ROW_NUMBER() OVER (ORDER BY visitors DESC, dimension ASC) AS row_num");
     expect(query).toContain("COUNT(*) OVER () AS total_rows");
     expect(query).toContain("WHERE row_num > 1");
@@ -410,33 +313,17 @@ describe("R2SQLAPI", () => {
   });
 
   test("renders server-side pagination with derived session metric ordering", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: {
-            rows: [
-              {
-                dimension: "/pricing",
-                views: "8",
-                events: "10",
-                visitors: "4",
-                visits: "5",
-                bounces: "2",
-                average_visit_duration: "35.5",
-              },
-            ],
-          },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([
+      {
+        dimension: "/pricing",
+        views: "8",
+        events: "10",
+        visitors: "4",
+        visits: "5",
+        bounces: "2",
+        average_visit_duration: "35.5",
+      },
+    ]);
 
     const result = await api.getSessionBreakdown(
       "example.com",
@@ -454,8 +341,7 @@ describe("R2SQLAPI", () => {
 
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].dimension).toBe("/pricing");
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain(
       "ORDER BY CASE WHEN visits > 0 THEN bounces / visits * 100 ELSE 0 END DESC, dimension ASC",
     );
@@ -466,21 +352,7 @@ describe("R2SQLAPI", () => {
   });
 
   test("renders dimension ordering for paginated time breakdowns", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [] },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
 
     await api.getSessionBreakdown(
       "example.com",
@@ -491,8 +363,7 @@ describe("R2SQLAPI", () => {
       undefined,
       { orderBy: [{ field: "dimension", direction: "asc" }], pagination: { limit: 10, offset: 0 } },
     );
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain("ROW_NUMBER() OVER (ORDER BY dimension ASC) AS row_num");
     expect(query).toContain("WHERE row_num > 0");
     expect(query).toContain("AND row_num <= 10");
@@ -501,29 +372,9 @@ describe("R2SQLAPI", () => {
   test("counts an empty deep page with a fallback count query", async () => {
     const fetcher = vi
       .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            result: { rows: [] },
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            result: { rows: [{ total: "3" }] },
-          }),
-        ),
-      );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+      .mockResolvedValueOnce(successResponse([]))
+      .mockResolvedValueOnce(successResponse([{ total: "3" }]));
+    const { api, queryOf } = createR2SqlApi([], { fetcher });
 
     const result = await api.getSessionBreakdown(
       "example.com",
@@ -541,8 +392,7 @@ describe("R2SQLAPI", () => {
 
     expect(result).toEqual({ rows: [], totalRows: 3 });
     expect(fetcher).toHaveBeenCalledTimes(2);
-    const countQuery = JSON.parse(String((fetcher.mock.calls[1][1] as RequestInit).body))
-      .query as string;
+    const countQuery = queryOf(1);
     expect(countQuery).toContain("SELECT COUNT(*) AS total FROM grouped");
     expect(countQuery).not.toContain("OFFSET");
   });
@@ -550,29 +400,9 @@ describe("R2SQLAPI", () => {
   test("counts an empty deep page for basic metrics with a fallback query", async () => {
     const fetcher = vi
       .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            result: { rows: [] },
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            result: { rows: [{ total: "7" }] },
-          }),
-        ),
-      );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+      .mockResolvedValueOnce(successResponse([]))
+      .mockResolvedValueOnce(successResponse([{ total: "7" }]));
+    const { api, queryOf } = createR2SqlApi([], { fetcher });
 
     const result = await api.getBasicMetrics(
       "example.com",
@@ -593,21 +423,7 @@ describe("R2SQLAPI", () => {
   });
 
   test("rejects unsupported order fields for basic metrics", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [] },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api } = createR2SqlApi([]);
 
     await expect(
       api.getBasicMetrics(
@@ -624,13 +440,7 @@ describe("R2SQLAPI", () => {
 
   test("surfaces R2 SQL errors", async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response("query rejected", { status: 400 }));
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api } = createR2SqlApi([], { fetcher });
 
     await expect(api.query("SELECT 1")).rejects.toThrow(
       "R2 SQL query failed (400): query rejected",
@@ -647,45 +457,22 @@ describe("R2SQLAPI", () => {
         { status: 200 },
       ),
     );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api } = createR2SqlApi([], { fetcher });
 
     await expect(api.query("SELECT 1")).rejects.toThrow("40004: Invalid query");
   });
 
   test("deduplicates canonical event IDs before session metrics aggregation", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: {
-            rows: [
-              {
-                views: "1",
-                events: "1",
-                visitors: "1",
-                visits: "1",
-                bounces: "0",
-                average_visit_duration: "8",
-              },
-            ],
-          },
-        }),
-        { status: 200 },
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([
+      {
+        views: "1",
+        events: "1",
+        visitors: "1",
+        visits: "1",
+        bounces: "0",
+        average_visit_duration: "8",
+      },
+    ]);
 
     await api.getSessionMetrics(
       "example.com",
@@ -693,8 +480,7 @@ describe("R2SQLAPI", () => {
       new Date("2026-08-02T00:00:00.000Z"),
     );
 
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toMatch(/ROW_NUMBER\(\)\s*OVER\s*\(\s*PARTITION BY COALESCE\(event_id, ''\)/);
     expect(query).toContain("(COALESCE(event_id, '') = '' OR duplicate_rank = 1)");
     expect(query.indexOf("(COALESCE(event_id, '') = '' OR duplicate_rank = 1)")).toBeLessThan(
@@ -704,21 +490,7 @@ describe("R2SQLAPI", () => {
   });
 
   test("deduplicates canonical event IDs before basic metrics aggregation", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [] },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
 
     await api.getBasicMetrics(
       "example.com",
@@ -728,8 +500,7 @@ describe("R2SQLAPI", () => {
       "event:page",
     );
 
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toMatch(/ROW_NUMBER\(\)\s*OVER\s*\(\s*PARTITION BY COALESCE\(event_id, ''\)/);
     expect(query).toContain("(COALESCE(event_id, '') = '' OR duplicate_rank = 1)");
     expect(query.indexOf("(COALESCE(event_id, '') = '' OR duplicate_rank = 1)")).toBeLessThan(
@@ -738,21 +509,7 @@ describe("R2SQLAPI", () => {
   });
 
   test("deduplicates canonical event IDs before session breakdown sessionization", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [] },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
 
     await api.getSessionBreakdown(
       "example.com",
@@ -762,8 +519,7 @@ describe("R2SQLAPI", () => {
       "event:page",
     );
 
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toMatch(/ROW_NUMBER\(\)\s*OVER\s*\(\s*PARTITION BY COALESCE\(event_id, ''\)/);
     expect(query).toContain("(COALESCE(event_id, '') = '' OR duplicate_rank = 1)");
     const dedupeFilterIndex = query.indexOf("(COALESCE(event_id, '') = '' OR duplicate_rank = 1)");
@@ -772,21 +528,7 @@ describe("R2SQLAPI", () => {
   });
 
   test("preserves empty and missing event IDs during deduplication", async () => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [] },
-        }),
-      ),
-    );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
 
     await api.getBasicMetrics(
       "example.com",
@@ -796,8 +538,7 @@ describe("R2SQLAPI", () => {
       "event:page",
     );
 
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain("COALESCE(event_id, '')");
     expect(query).toContain("= '' OR duplicate_rank = 1)");
     expect(query).not.toContain("PARTITION BY event_id");
@@ -806,29 +547,9 @@ describe("R2SQLAPI", () => {
   test("applies deduplication in paginated session breakdown count fallback", async () => {
     const fetcher = vi
       .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            result: { rows: [] },
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            result: { rows: [{ total: "0" }] },
-          }),
-        ),
-      );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+      .mockResolvedValueOnce(successResponse([]))
+      .mockResolvedValueOnce(successResponse([{ total: "0" }]));
+    const { api, queryOf } = createR2SqlApi([], { fetcher });
 
     await api.getSessionBreakdown(
       "example.com",
@@ -841,8 +562,7 @@ describe("R2SQLAPI", () => {
     );
 
     expect(fetcher).toHaveBeenCalledTimes(2);
-    const countQuery = JSON.parse(String((fetcher.mock.calls[1][1] as RequestInit).body))
-      .query as string;
+    const countQuery = queryOf(1);
     expect(countQuery).toMatch(
       /ROW_NUMBER\(\)\s*OVER\s*\(\s*PARTITION BY COALESCE\(event_id, ''\)/,
     );
@@ -852,29 +572,9 @@ describe("R2SQLAPI", () => {
   test("applies deduplication in paginated basic metrics count fallback", async () => {
     const fetcher = vi
       .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            result: { rows: [] },
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            success: true,
-            result: { rows: [{ total: "0" }] },
-          }),
-        ),
-      );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+      .mockResolvedValueOnce(successResponse([]))
+      .mockResolvedValueOnce(successResponse([{ total: "0" }]));
+    const { api, queryOf } = createR2SqlApi([], { fetcher });
 
     await api.getBasicMetrics(
       "example.com",
@@ -887,8 +587,7 @@ describe("R2SQLAPI", () => {
     );
 
     expect(fetcher).toHaveBeenCalledTimes(2);
-    const countQuery = JSON.parse(String((fetcher.mock.calls[1][1] as RequestInit).body))
-      .query as string;
+    const countQuery = queryOf(1);
     expect(countQuery).toMatch(
       /ROW_NUMBER\(\)\s*OVER\s*\(\s*PARTITION BY COALESCE\(event_id, ''\)/,
     );
@@ -907,22 +606,13 @@ describe("R2SQLAPI", () => {
         status: 200,
       }),
     );
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api } = createR2SqlApi([], { fetcher });
 
     await expect(api.query("SELECT 1")).rejects.toThrow("invalid response");
   });
 });
 
 describe("query cache", () => {
-  const okResponse = () =>
-    new Response(JSON.stringify({ success: true, result: { rows: [{ n: 1 }] } }), { status: 200 });
-
   function mockCache() {
     const stored: { response: Response | null } = { response: null };
     const cache = {
@@ -941,16 +631,14 @@ describe("query cache", () => {
 
   test("uses 24h TTL when the range ended over 10 minutes ago", async () => {
     const { stored } = mockCache();
-    const fetcher = vi.fn(async () => okResponse());
-    const api = new R2SQLAPI("acct", "bucket", "token", "noomers.events", fetcher);
+    const { api } = createR2SqlApi([{ n: 1 }], { account: "acct", table: "noomers.events" });
     await api.query("SELECT 1", Date.now() - 60 * 60 * 1000);
     expect(stored.response?.headers.get("cache-control")).toBe("public, max-age=86400");
   });
 
   test("uses 60s TTL when the range is near-current", async () => {
     const { stored } = mockCache();
-    const fetcher = vi.fn(async () => okResponse());
-    const api = new R2SQLAPI("acct", "bucket", "token", "noomers.events", fetcher);
+    const { api } = createR2SqlApi([{ n: 1 }], { account: "acct", table: "noomers.events" });
     await api.query("SELECT 1", Date.now());
     expect(stored.response?.headers.get("cache-control")).toBe("public, max-age=60");
   });
@@ -958,7 +646,7 @@ describe("query cache", () => {
   test("does not cache errors", async () => {
     const { cache } = mockCache();
     const fetcher = vi.fn(async () => new Response("boom", { status: 500 }));
-    const api = new R2SQLAPI("acct", "bucket", "token", "noomers.events", fetcher);
+    const { api } = createR2SqlApi([], { account: "acct", table: "noomers.events", fetcher });
     await expect(api.query("SELECT 1")).rejects.toThrow();
     expect(cache.put).not.toHaveBeenCalled();
   });
@@ -966,12 +654,7 @@ describe("query cache", () => {
 
 describe("entry/exit page dimensions", () => {
   const captured = async (dimension: Parameters<R2SQLAPI["getSessionBreakdown"]>[4]) => {
-    const fetcher = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ success: true, result: { rows: [] } }), { status: 200 }),
-      );
-    const api = new R2SQLAPI("acct", "bucket", "token", "noomers.events", fetcher as typeof fetch);
+    const { api, queryOf } = createR2SqlApi([], { account: "acct", table: "noomers.events" });
     await api.getSessionBreakdown(
       "example.com",
       new Date("2026-08-01T00:00:00.000Z"),
@@ -979,7 +662,7 @@ describe("entry/exit page dimensions", () => {
       {},
       dimension,
     );
-    return JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body)).query as string;
+    return queryOf();
   };
 
   test("entry page uses the first pageview, deterministic on event_id", async () => {
@@ -1019,8 +702,7 @@ describe("entry/exit page dimensions", () => {
   });
 
   test("event:name throws for session metrics", async () => {
-    const fetcher = vi.fn();
-    const api = new R2SQLAPI("acct", "bucket", "token", "noomers.events", fetcher as typeof fetch);
+    const { api } = createR2SqlApi([], { account: "acct", table: "noomers.events" });
     await expect(
       api.getSessionBreakdown(
         "example.com",
@@ -1041,16 +723,10 @@ describe("getGoalBreakdown", () => {
       customProps: Record<string, string>;
     }>,
   ) => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: { rows: [{ visitors: 9, u_0: 3, t_0: 5, u_1: 2, t_1: 2, any_uniques: 4 }] },
-        }),
-        { status: 200 },
-      ),
+    const { api, queryOf } = createR2SqlApi(
+      [{ visitors: 9, u_0: 3, t_0: 5, u_1: 2, t_1: 2, any_uniques: 4 }],
+      { account: "acct", table: "noomers.events" },
     );
-    const api = new R2SQLAPI("acct", "bucket", "token", "noomers.events", fetcher as typeof fetch);
     const result = await api.getGoalBreakdown(
       "example.com",
       new Date("2026-08-01T00:00:00.000Z"),
@@ -1060,7 +736,7 @@ describe("getGoalBreakdown", () => {
     );
     return {
       result,
-      query: JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body)).query as string,
+      query: queryOf(),
     };
   };
 
@@ -1101,7 +777,7 @@ describe("getGoalBreakdown", () => {
   });
 
   test("bad prop key throws", async () => {
-    const api = new R2SQLAPI("a", "b", "t", "n.e", vi.fn() as never);
+    const { api } = createR2SqlApi([], { account: "a", bucket: "b", token: "t", table: "n.e" });
     await expect(
       api.getGoalBreakdown("s", new Date(), new Date(), {}, [
         { type: "event", value: "x", customProps: { "bad key!": "1" } },
@@ -1126,31 +802,23 @@ describe("getGoalBreakdown revenue", () => {
       currency?: string | null;
     }>,
   ) => {
-    const fetcher = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          result: {
-            rows: [
-              {
-                visitors: 9,
-                u_0: 3,
-                t_0: 5,
-                r_0: 42.5,
-                rc_0: 2,
-                u_1: 1,
-                t_1: 1,
-                any_uniques: 4,
-                any_rev_total: 42.5,
-                any_rev_count: 2,
-              },
-            ],
-          },
-        }),
-        { status: 200 },
-      ),
+    const { api, queryOf } = createR2SqlApi(
+      [
+        {
+          visitors: 9,
+          u_0: 3,
+          t_0: 5,
+          r_0: 42.5,
+          rc_0: 2,
+          u_1: 1,
+          t_1: 1,
+          any_uniques: 4,
+          any_rev_total: 42.5,
+          any_rev_count: 2,
+        },
+      ],
+      { account: "acct", table: "noomers.events" },
     );
-    const api = new R2SQLAPI("acct", "bucket", "token", "noomers.events", fetcher as typeof fetch);
     const result = await api.getGoalBreakdown(
       "example.com",
       new Date("2026-08-01T00:00:00.000Z"),
@@ -1160,7 +828,7 @@ describe("getGoalBreakdown revenue", () => {
     );
     return {
       result,
-      query: JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body)).query as string,
+      query: queryOf(),
     };
   };
 
@@ -1190,22 +858,8 @@ describe("getGoalBreakdown revenue", () => {
 });
 
 describe("ORDER BY without pagination", () => {
-  const emptyRows = () =>
-    vi
-      .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ success: true, result: { rows: [] } })));
-  const lastQuery = (fetcher: ReturnType<typeof vi.fn>) =>
-    JSON.parse((fetcher.mock.calls[0][1] as RequestInit).body as string).query as string;
-
   test("getSessionBreakdown applies orderBy without pagination", async () => {
-    const fetcher = emptyRows();
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
     await api.getSessionBreakdown(
       "example.com",
       new Date("2026-08-01T00:00:00.000Z"),
@@ -1215,18 +869,11 @@ describe("ORDER BY without pagination", () => {
       undefined,
       { orderBy: [{ field: "visitors", direction: "desc" }] },
     );
-    expect(lastQuery(fetcher)).toContain("ORDER BY visitors DESC, dimension ASC LIMIT 10001");
+    expect(queryOf()).toContain("ORDER BY visitors DESC, dimension ASC LIMIT 10001");
   });
 
   test("getBasicMetrics applies orderBy without pagination", async () => {
-    const fetcher = emptyRows();
-    const api = new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    );
+    const { api, queryOf } = createR2SqlApi([]);
     await api.getBasicMetrics(
       "example.com",
       new Date("2026-08-01T00:00:00.000Z"),
@@ -1236,24 +883,14 @@ describe("ORDER BY without pagination", () => {
       undefined,
       { orderBy: [{ field: "pageviews", direction: "desc" }] },
     );
-    expect(lastQuery(fetcher)).toContain("ORDER BY views DESC, dimension ASC LIMIT 10001");
+    expect(queryOf()).toContain("ORDER BY views DESC, dimension ASC LIMIT 10001");
   });
 });
 
 describe("engagement events do not count as visitors", () => {
   test("event-based visitors in time breakdowns exclude engagement events", async () => {
-    const fetcher = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ success: true, result: { rows: [] } }), { status: 200 }),
-      );
-    await new R2SQLAPI(
-      "account",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-    ).getSessionBreakdown(
+    const { api, queryOf } = createR2SqlApi([]);
+    await api.getSessionBreakdown(
       "example.com",
       new Date("2026-11-14T23:00:00.000Z"),
       new Date("2026-11-15T23:00:00.000Z"),
@@ -1267,8 +904,7 @@ describe("engagement events do not count as visitors", () => {
         },
       ],
     );
-    const query = JSON.parse(String((fetcher.mock.calls[0][1] as RequestInit).body))
-      .query as string;
+    const query = queryOf();
     expect(query).toContain(
       "COUNT(DISTINCT CASE WHEN visitor_id <> '' AND event_type <> 'engagement' THEN visitor_id END) AS visitors",
     );
@@ -1277,19 +913,13 @@ describe("engagement events do not count as visitors", () => {
 });
 
 describe("query retries transient server errors", () => {
-  const api = (fetcher: ReturnType<typeof vi.fn>) =>
-    new R2SQLAPI("account", "bucket", "token", "analytics.events", fetcher as typeof fetch);
-
-  const ok = () =>
-    new Response(JSON.stringify({ success: true, result: { rows: [{ n: 1 }] } }), {
-      status: 200,
-    });
+  const api = (fetcher: ReturnType<typeof vi.fn>) => createR2SqlApi([], { fetcher }).api;
 
   test("retries once after a 500 and returns rows", async () => {
     const fetcher = vi
       .fn()
       .mockResolvedValueOnce(new Response("oops", { status: 500 }))
-      .mockResolvedValueOnce(ok());
+      .mockResolvedValueOnce(successResponse([{ n: 1 }]));
     await expect(api(fetcher).query("SELECT 1")).resolves.toEqual([{ n: 1 }]);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
@@ -1313,23 +943,13 @@ describe("Basin SQL tenant-filter invariants", () => {
   const HOSTILE_SITE = "x'y";
   const start = new Date("2026-08-01T00:00:00.000Z");
   const end = new Date("2026-08-02T00:00:00.000Z");
-  const ok = () =>
-    new Response(JSON.stringify({ success: true, result: { rows: [] } }), { status: 200 });
-
   async function generatedQueries(importTable?: string): Promise<string[]> {
     const queries: string[] = [];
     const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => {
       queries.push(JSON.parse(String(init?.body)).query as string);
-      return ok();
+      return successResponse([]);
     });
-    const api = new R2SQLAPI(
-      "acct",
-      "bucket",
-      "token",
-      "analytics.events",
-      fetcher as typeof fetch,
-      importTable,
-    );
+    const { api } = createR2SqlApi([], { account: "acct", importTable, fetcher });
     await api.getSessionMetrics(HOSTILE_SITE, start, end);
     await api.getBasicMetrics(HOSTILE_SITE, start, end);
     await api.getBasicMetrics(HOSTILE_SITE, start, end, {}, "event:page");

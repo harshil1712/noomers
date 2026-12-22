@@ -29,13 +29,6 @@ describe("api", () => {
     });
 
     describe("init", () => {
-        test("initializes", () => {
-            noomers.init({
-                siteId: "test-id",
-                reporterUrl: "https://example.com/collect",
-                autoTrackPageviews: false,
-            });
-        });
         test("does not error when init is called twice", () => {
             expect(() => {
                 noomers.init({

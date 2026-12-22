@@ -4,7 +4,6 @@ import { Client } from "../client";
 import * as requestModule from "../request";
 import {
     clearEngagement,
-    computeScrollDepth,
     flushEngagement,
     onEngagementHidden,
     onEngagementPagehide,
@@ -419,6 +418,23 @@ describe("scroll depth", () => {
         });
     }
 
+    // Scrolls through the real production path: sets scrollY, dispatches a
+    // window scroll event, then runs the requestAnimationFrame callback the
+    // engagement listener scheduled. vi.spyOn is restored in afterEach.
+    let scrollFrames: FrameRequestCallback[];
+    function scrollTo(scrollY: number) {
+        scrollFrames = [];
+        vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+            scrollFrames.push(cb);
+            return scrollFrames.length;
+        });
+        setWindowScroll(scrollY);
+        window.dispatchEvent(new Event("scroll"));
+        const frames = scrollFrames;
+        scrollFrames = [];
+        frames.forEach((frame) => frame(0));
+    }
+
     function setBodyDimensions(dimensions: {
         scrollHeight?: number;
         offsetHeight?: number;
@@ -466,22 +482,12 @@ describe("scroll depth", () => {
         startEngagement(client, "http://example.com", "/page", "");
         expect(client._engagement?.maxScrollDepth).toBe(50);
 
-        // Directly update depth as if a scroll handler fired.
-        setWindowScroll(500);
-        const state = client._engagement!;
-        const depth = computeScrollDepth();
-        if (depth > state.maxScrollDepth) {
-            state.maxScrollDepth = depth;
-        }
-        expect(state.maxScrollDepth).toBe(75);
+        scrollTo(500);
+        expect(client._engagement?.maxScrollDepth).toBe(75);
 
         // Scrolling back up must not reduce the recorded maximum.
-        setWindowScroll(100);
-        const lowerDepth = computeScrollDepth();
-        if (lowerDepth > state.maxScrollDepth) {
-            state.maxScrollDepth = lowerDepth;
-        }
-        expect(state.maxScrollDepth).toBe(75);
+        scrollTo(100);
+        expect(client._engagement?.maxScrollDepth).toBe(75);
     });
 
     test("dynamic height changes are handled", () => {
@@ -490,14 +496,9 @@ describe("scroll depth", () => {
         startEngagement(client, "http://example.com", "/page", "");
 
         setDocumentDimensions({ scrollHeight: 4000, clientHeight: 4000 });
-        setWindowScroll(1000);
-        const state = client._engagement!;
-        const depth = computeScrollDepth();
-        if (depth > state.maxScrollDepth) {
-            state.maxScrollDepth = depth;
-        }
         // viewportBottom = 1000 + 1000 = 2000; 2000/4000 = 50%
-        expect(state.maxScrollDepth).toBe(50);
+        scrollTo(1000);
+        expect(client._engagement?.maxScrollDepth).toBe(50);
     });
 
     test("uses body dimensions when documentElement is short", () => {
@@ -703,13 +704,7 @@ describe("scroll depth", () => {
         startEngagement(client, "http://example.com", "/first", "");
 
         // Simulate a scroll on /first that has been recorded.
-        setWindowScroll(500);
-        const state = client._engagement!;
-        state.hasScrolled = true;
-        const depth = computeScrollDepth();
-        if (depth > state.maxScrollDepth) {
-            state.maxScrollDepth = depth;
-        }
+        scrollTo(500);
 
         // Before flushing, mutate the DOM as if the SPA framework has already
         // rendered the next page. startEngagement must not resample this new
@@ -735,12 +730,7 @@ describe("scroll depth", () => {
         setWindowScroll(0);
         startEngagement(client, "http://example.com", "/page", "");
 
-        setWindowScroll(1000);
-        const state = client._engagement!;
-        const depth = computeScrollDepth();
-        if (depth > state.maxScrollDepth) {
-            state.maxScrollDepth = depth;
-        }
+        scrollTo(1000);
 
         now = 5000;
         flushEngagement(client, true);
@@ -762,13 +752,7 @@ describe("scroll depth", () => {
         setWindowScroll(0);
         startEngagement(client, "http://example.com", "/page", "");
 
-        setWindowScroll(500);
-        const state = client._engagement!;
-        state.hasScrolled = true;
-        const depth = computeScrollDepth();
-        if (depth > state.maxScrollDepth) {
-            state.maxScrollDepth = depth;
-        }
+        scrollTo(500);
 
         // Only 500ms of active time, but depth increased.
         now = 500;
@@ -792,13 +776,7 @@ describe("scroll depth", () => {
         setWindowScroll(0);
         startEngagement(client, "http://example.com", "/page", "");
 
-        setWindowScroll(500);
-        const state = client._engagement!;
-        state.hasScrolled = true;
-        const depth = computeScrollDepth();
-        if (depth > state.maxScrollDepth) {
-            state.maxScrollDepth = depth;
-        }
+        scrollTo(500);
 
         now = 500;
         flushEngagement(client, true);
@@ -814,13 +792,7 @@ describe("scroll depth", () => {
         setWindowScroll(0);
         startEngagement(client, "http://example.com", "/page", "");
 
-        setWindowScroll(500);
-        const state = client._engagement!;
-        state.hasScrolled = true;
-        const depth = computeScrollDepth();
-        if (depth > state.maxScrollDepth) {
-            state.maxScrollDepth = depth;
-        }
+        scrollTo(500);
 
         now = 500;
         flushEngagement(client, true);

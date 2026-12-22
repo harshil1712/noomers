@@ -17,7 +17,7 @@ export interface ApiKeyRecord {
 }
 
 /** `nmr_` + 32 random bytes, base64url without padding (43 chars). */
-export function generateApiKey(): string {
+function generateApiKey(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   const base64 = btoa(String.fromCharCode(...bytes))

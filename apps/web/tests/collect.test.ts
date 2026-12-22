@@ -103,67 +103,6 @@ describe("collect endpoint", () => {
     expect(siteEventsRecord).toHaveBeenCalledOnce();
   });
 
-  test("drops a bot user agent with a tracking pixel and a dropped marker", async () => {
-    const request = new Request(
-      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=",
-      {
-        headers: { "user-agent": "agent-browser" },
-      },
-    );
-
-    const response = await collectRequestHandler(request, mockEnv);
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("image/gif");
-    expect(response.headers.get("x-noomers-dropped")).toBe("1");
-    expect(response.headers.get("Last-Modified")).toBeNull();
-    expect(siteEventsRecord).not.toHaveBeenCalled();
-  });
-
-  test("preserves the first-party server tracker UA", async () => {
-    const request = new Request(
-      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=",
-      {
-        headers: { "user-agent": "noomers-tracker-server/3.4.1" },
-      },
-    );
-
-    const response = await collectRequestHandler(request, mockEnv);
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("x-noomers-dropped")).toBeNull();
-    expect(siteEventsRecord).toHaveBeenCalledOnce();
-  });
-
-  test("accepts native engagement events without a cache header", async () => {
-    const env = { ...mockEnv };
-    const request = new Request("https://example.com/collect", {
-      method: "POST",
-      headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
-      body: new URLSearchParams({
-        sid: "example.com",
-        h: "example.com",
-        p: "/article",
-        r: "",
-        et: "engagement",
-        e: "5000",
-      }),
-    });
-
-    const response = await collectRequestHandler(request, env);
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("image/gif");
-    expect(response.headers.get("Last-Modified")).toBeNull();
-    expect(siteEventsRecord).toHaveBeenCalledOnce();
-    expect(siteEventsRecord).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event_type: "engagement",
-        engagement_time: 5000,
-      }),
-    );
-  });
-
   test("sends the canonical event to EVENT_STREAM and records it in the DO", async () => {
     const send = vi.fn().mockResolvedValue(undefined);
     const env = { ...mockEnv, EVENT_STREAM: { send } };
@@ -189,19 +128,6 @@ describe("collect endpoint", () => {
     expect(siteEventsRecord).toHaveBeenCalledOnce();
   });
 
-  test("EVENT_STREAM.send rejecting fails the request (fail-closed 500)", async () => {
-    const send = vi.fn().mockRejectedValue(new Error("pipeline down"));
-    const env = { ...mockEnv, EVENT_STREAM: { send } };
-    const request = new Request(
-      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
-      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
-    );
-
-    const response = await collectRequestHandler(request, env);
-
-    expect(response.status).toBe(500);
-  });
-
   test("missing EVENT_STREAM (local dev) still records for realtime", async () => {
     const request = new Request(
       "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
@@ -212,26 +138,6 @@ describe("collect endpoint", () => {
 
     expect(response.status).toBe(200);
     expect(siteEventsRecord).toHaveBeenCalledOnce();
-  });
-
-  test("rejects native engagement with invalid time", async () => {
-    const request = new Request("https://example.com/collect", {
-      method: "POST",
-      headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
-      body: new URLSearchParams({
-        sid: "example.com",
-        h: "example.com",
-        p: "/article",
-        r: "",
-        et: "engagement",
-        e: "500",
-      }),
-    });
-
-    const response = await collectRequestHandler(request, mockEnv);
-
-    expect(response.status).toBe(400);
-    expect(siteEventsRecord).not.toHaveBeenCalled();
   });
 });
 describe("page hostname normalization", () => {

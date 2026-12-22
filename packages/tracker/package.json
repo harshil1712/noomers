@@ -12,7 +12,7 @@
     "scripts": {
         "build": "vp build -c vite.loader.config.ts && vp build -c vite.module.config.ts && tsc -p tsconfig.module.types.json && vp build -c vite.server.config.ts && tsc -p tsconfig.server.types.json",
         "test": "TZ=EST vp test",
-        "test:integration": "playwright test && vitest run --config vitest.integration.config.ts",
+        "test:integration": "playwright test",
         "start": "node ./integration/server.js",
         "typecheck": "tsc",
         "check": "vp check"

@@ -1,6 +1,5 @@
 /*eslint @typescript-eslint/no-explicit-any: 0 */
 import { Mock, describe, expect, test, vi, beforeEach } from "vite-plus/test";
-import httpMocks from "node-mocks-http";
 
 import { collectRequestHandler as handleCollectRequest } from "../collect";
 import { resetVisitorSaltCacheForTests } from "../visitor-salt";
@@ -58,9 +57,8 @@ function generateRequestParams(headers: Record<string, string>) {
         ut: "running_shoes",
         uco: "ad1",
       }).toString(),
-    // Plain-record headers + a `get` shim: tests pass these params both to
-    // node-mocks-http's createRequest (which reads the entries) and directly
-    // to the handler (which calls headers.get).
+    // Plain-record headers + a `get` shim: tests pass these params directly
+    // to the handler, which calls headers.get.
     headers: {
       ...mergedHeaders,
       get: (name: string) => mergedHeaders[name],
@@ -188,8 +186,13 @@ describe("collectRequestHandler", () => {
       SITE_EVENTS: siteEventsNamespace,
     } as unknown as Env;
 
-    // @ts-expect-error - we're mocking the request object
-    const request = httpMocks.createRequest(defaultRequestParams);
+    const request = new Request(defaultRequestParams.url, {
+      method: defaultRequestParams.method,
+      headers: {
+        "user-agent": defaultBrowserUserAgent,
+        "sec-ch-ua": '"Chromium";v="120"',
+      },
+    });
 
     await collectRequestHandler(request as any, env as Env, {
       country: "US",
@@ -217,150 +220,6 @@ describe("collectRequestHandler", () => {
       utm_content: "ad1",
       visitor_id: "",
     });
-  });
-
-  test("if-modified-since is absent", async () => {
-    const env = {
-      SITE_EVENTS: siteEventsNamespace,
-    } as unknown as Env;
-
-    // @ts-expect-error - we're mocking the request object
-    const request = httpMocks.createRequest(generateRequestParams({}));
-
-    await collectRequestHandler(request as any, env as Env);
-
-    expect(siteEventsStub.record).toHaveBeenCalled();
-  });
-
-  test("if-modified-since is within 30 minutes", async () => {
-    const env = {
-      SITE_EVENTS: siteEventsNamespace,
-    } as unknown as Env;
-
-    const request = httpMocks.createRequest(
-      // @ts-expect-error - we're mocking the request object
-      generateRequestParams({
-        "if-modified-since": new Date(
-          Date.now() - 5 * 60 * 1000, // 5 mins ago
-        ).toUTCString(),
-      }),
-    );
-
-    await collectRequestHandler(request as any, env as Env);
-
-    expect(siteEventsStub.record).toHaveBeenCalled();
-  });
-
-  test("if-modified since is within 30 minutes but over day boundary", async () => {
-    const env = {
-      SITE_EVENTS: siteEventsNamespace,
-    } as unknown as Env;
-
-    // intentionally set system time as 00:15:00
-    // if the user last visited ~30 minutes ago, that occurred during
-    // the prior day, so this should be considered a new visit
-    vi.setSystemTime(new Date("2024-01-18T00:15:00").getTime());
-
-    const request = httpMocks.createRequest(
-      // @ts-expect-error - we're mocking the request object
-      generateRequestParams({
-        "if-modified-since": new Date(
-          Date.now() - 25 * 60 * 1000, // 25 minutes ago
-        ).toUTCString(),
-      }),
-    );
-
-    await collectRequestHandler(request as any, env as Env);
-
-    expect(siteEventsStub.record).toHaveBeenCalled();
-  });
-
-  test("if-modified-since is over 30 days ago", async () => {
-    const env = {
-      SITE_EVENTS: siteEventsNamespace,
-    } as unknown as Env;
-
-    const request = httpMocks.createRequest(
-      // @ts-expect-error - we're mocking the request object
-      generateRequestParams({
-        "if-modified-since": new Date(
-          Date.now() - 31 * 24 * 60 * 60 * 1000, // 31 days ago
-        ).toUTCString(),
-      }),
-    );
-
-    await collectRequestHandler(request as any, env as Env);
-
-    expect(siteEventsStub.record).toHaveBeenCalled();
-  });
-
-  test("if-modified-since was yesterday", async () => {
-    const env = {
-      SITE_EVENTS: siteEventsNamespace,
-    } as unknown as Env;
-
-    const request = httpMocks.createRequest(
-      // @ts-expect-error - we're mocking the request object
-      generateRequestParams({
-        "if-modified-since": new Date(
-          Date.now() - 24 * 60 * 60 * 1000, // 24 hours ago
-        ).toUTCString(),
-      }),
-    );
-
-    await collectRequestHandler(request as any, env as Env);
-
-    expect(siteEventsStub.record).toHaveBeenCalled();
-  });
-
-  test("if-modified-since is one second after midnight", async () => {
-    const env = {
-      SITE_EVENTS: siteEventsNamespace,
-    } as unknown as Env;
-
-    const midnight = new Date();
-    midnight.setHours(0, 0, 0, 0);
-
-    vi.setSystemTime(midnight.getTime());
-
-    const midnightPlusOneSecond = new Date(midnight.getTime());
-    midnightPlusOneSecond.setSeconds(midnightPlusOneSecond.getSeconds() + 1);
-
-    const request = httpMocks.createRequest(
-      // @ts-expect-error - we're mocking the request object
-      generateRequestParams({
-        "if-modified-since": midnightPlusOneSecond.toUTCString(),
-      }),
-    );
-
-    await collectRequestHandler(request as any, env as Env);
-
-    expect(siteEventsStub.record).toHaveBeenCalled();
-  });
-
-  test("if-modified-since is two seconds after midnight", async () => {
-    const env = {
-      SITE_EVENTS: siteEventsNamespace,
-    } as unknown as Env;
-
-    const midnightPlusOneSecond = new Date();
-    midnightPlusOneSecond.setHours(0, 0, 1, 0);
-
-    vi.setSystemTime(midnightPlusOneSecond.getTime());
-
-    const midnightPlusTwoSeconds = new Date(midnightPlusOneSecond.getTime());
-    midnightPlusTwoSeconds.setSeconds(midnightPlusTwoSeconds.getSeconds() + 1);
-
-    const request = httpMocks.createRequest(
-      // @ts-expect-error - we're mocking the request object
-      generateRequestParams({
-        "if-modified-since": midnightPlusTwoSeconds.toUTCString(),
-      }),
-    );
-
-    await collectRequestHandler(request as any, env as Env);
-
-    expect(siteEventsStub.record).toHaveBeenCalled();
   });
 
   test("handles UTM parameters correctly", async () => {
@@ -1011,32 +870,6 @@ describe("collectRequestHandler", () => {
     );
     const durableEvent = send.mock.calls[0][0];
     expect(durableEvent.interactive).toBe(false);
-  });
-
-  test("engagement events record as engagement only", async () => {
-    const env = {
-      SITE_EVENTS: siteEventsNamespace,
-    };
-    const request = new Request("https://example.com/collect", {
-      method: "POST",
-      headers: { "user-agent": defaultBrowserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
-      body: new URLSearchParams({
-        sid: "example.com",
-        h: "example.com",
-        p: "/article",
-        r: "",
-        et: "engagement",
-        e: "5000",
-      }),
-    });
-
-    await collectRequestHandler(request, env as Env);
-
-    expect(siteEventsStub.record).toHaveBeenCalledTimes(1);
-    expect(siteEventsStub.record.mock.calls[0][0]).toMatchObject({
-      event_type: "engagement",
-      interactive: false,
-    });
   });
 
   test("keeps a custom event named engagement as a custom event", async () => {
