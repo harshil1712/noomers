@@ -2,7 +2,7 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { migrate, seedUser } from "../../../tests/helpers";
-import { ApiKeysRepository, generateApiKey, hashApiKey } from "../repository";
+import { ApiKeysRepository, hashApiKey } from "../repository";
 
 // `env` is typed as Cloudflare.Env (empty); the real bindings live on Env.
 const db = () => (env as Env).DB;
@@ -141,9 +141,5 @@ describe("ApiKeysRepository", () => {
     expect(await lastUsed()).toBe(10_000);
     await repo.touch(apiKey.id, 10_000 + 60_001);
     expect(await lastUsed()).toBe(70_001);
-  });
-
-  test("generateApiKey produces unique keys", () => {
-    expect(generateApiKey()).not.toBe(generateApiKey());
   });
 });

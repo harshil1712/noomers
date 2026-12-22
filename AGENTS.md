@@ -136,6 +136,14 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - Preserve existing changes in a dirty worktree. Do not revert unrelated files or generated output without confirming ownership.
 - The anti-slop Oxlint plugin runs via `vp check`: no `vi.mock` (tests use real seams — service bindings, test env vars, injected factories), no unsafe `unknown` plumbing, no runtime `typeof` narrowing of representations.
 
+## Testing conventions
+
+- Test observable behavior and invariants at the strongest real boundary (real Hono app, migrated D1, real `SiteEvents` DO, real DOM/fetch seam) rather than mocked-out internals or fake D1 objects.
+- Never write false guards: no `if (res.status !== 200) return;`, no `expect([200, 500]).toContain(...)`, no weak `toBeDefined()` / `toBeGreaterThan(0)` assertions that pass on fallback values, and no reimplementing production logic inside a test.
+- Pin clocks with `vi.useFakeTimers()` + `vi.setSystemTime(...)` for any time- or midnight-sensitive test, and restore globals (`vi.unstubAllGlobals()`, `vi.useRealTimers()`) in `afterEach`.
+- Do not export internal helpers solely for unit tests, and do not test static constants, echoed constructor props, or trivial string concatenation.
+- Keep one clear owner file per behavior and table-drive repetitive validation/boundary cases with `test.each`.
+
 ## Hard rules
 
 1. **Production safety.** Production changes only through a merged PR with green CI and a passing Worker Preview smoke test. Never deploy production from a laptop or a feature branch. Never create Cloudflare resources outside `alchemy.run.ts`.

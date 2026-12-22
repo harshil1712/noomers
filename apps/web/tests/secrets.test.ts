@@ -40,47 +40,25 @@ describe("requireAPIKey", () => {
 
   const env = testEnv as unknown as Env;
 
-  test("accepts a sites key on the sites scope", async () => {
-    const result = await requireAPIKey(requestWith(`Bearer ${sitesKey}`), env, "sites");
-    expect(result).toMatchObject({ scope: "sites", ownerId });
+  test.each([
+    ["sites", "sites"],
+    ["sites", "stats"],
+    ["stats", "stats"],
+  ] as const)("accepts a %s key on the %s scope", async (keyScope, scope) => {
+    const key = keyScope === "sites" ? sitesKey : statsKey;
+    const result = await requireAPIKey(requestWith(`Bearer ${key}`), env, scope);
+    expect(result).toMatchObject({ scope: keyScope, ownerId });
   });
 
-  test("accepts a sites key on the stats scope", async () => {
-    const result = await requireAPIKey(requestWith(`Bearer ${sitesKey}`), env, "stats");
-    expect(result).toMatchObject({ scope: "sites", ownerId });
-  });
-
-  test("accepts a stats key on the stats scope", async () => {
-    const result = await requireAPIKey(requestWith(`Bearer ${statsKey}`), env, "stats");
-    expect(result).toMatchObject({ scope: "stats", ownerId });
-  });
-
-  test("rejects a stats key on the sites scope", async () => {
-    const result = await requireAPIKey(requestWith(`Bearer ${statsKey}`), env, "sites");
-    expect(result).toMatchObject({ status: 401 });
-  });
-
-  test("rejects a token of a different length", async () => {
-    const result = await requireAPIKey(requestWith("Bearer short"), env, "sites");
-    expect(result).toMatchObject({ status: 401 });
-  });
-
-  test("rejects a missing Authorization header", async () => {
-    const result = await requireAPIKey(requestWith(), env, "sites");
-    expect(result).toMatchObject({ status: 401 });
-  });
-
-  test("rejects a malformed Authorization header", async () => {
-    await expect(
-      requireAPIKey(requestWith(`Basic ${sitesKey}`), env, "sites"),
-    ).resolves.toMatchObject({ status: 401 });
-    await expect(
-      requireAPIKey(requestWith(`Bearer${sitesKey}`), env, "sites"),
-    ).resolves.toMatchObject({ status: 401 });
-  });
-
-  test("rejects an unknown nmr_ key", async () => {
-    const result = await requireAPIKey(requestWith("Bearer nmr_unknown"), env, "stats");
+  test.each([
+    ["a stats key on the sites scope", () => `Bearer ${statsKey}`, "sites"],
+    ["a token of a different length", () => "Bearer short", "sites"],
+    ["a missing Authorization header", () => undefined, "sites"],
+    ["a Basic Authorization header", () => `Basic ${sitesKey}`, "sites"],
+    ["a header missing the space", () => `Bearer${sitesKey}`, "sites"],
+    ["an unknown nmr_ key", () => "Bearer nmr_unknown", "stats"],
+  ] as const)("rejects %s", async (_name, header, scope) => {
+    const result = await requireAPIKey(requestWith(header()), env, scope);
     expect(result).toMatchObject({ status: 401 });
   });
 });

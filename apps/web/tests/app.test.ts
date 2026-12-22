@@ -1,13 +1,20 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
+import { Hono } from "hono";
 import { describe, it, expect, beforeAll } from "vite-plus/test";
-import { migrate, signUp, userIdForEmail, verifyLatest, PASSWORD } from "./helpers";
+import { createApp } from "../worker/app";
+import selfHosted from "../worker/index";
+import { migrate, seedSite, signUp, userIdForEmail, verifyLatest, PASSWORD } from "./helpers";
 
 // The always-pass test secret accepts any token; "" exercises the missing-token path.
 const CAPTCHA = { "x-captcha-response": "test-token" };
 
 describe("worker", () => {
-  beforeAll(migrate);
+  let siteKey: string;
+  beforeAll(async () => {
+    await migrate();
+    siteKey = await seedSite("example.com");
+  });
 
   it("GET /api/health returns the compat liveness body", async () => {
     const r = await SELF.fetch("https://x/api/health");
@@ -34,6 +41,67 @@ describe("worker", () => {
     const j = await r.json<{ turnstileSiteKey: string; googleEnabled: boolean }>();
     expect(j.turnstileSiteKey).toBe("1x00000000000000000000AA");
     expect(j.googleEnabled).toBe(false);
+  });
+
+  it("unknown worker-routed paths fall through to assets, not a Hono 404", async () => {
+    // tests/fixtures/tracker.js is served by the ASSETS binding.
+    const res = await SELF.fetch("https://x/assets/tracker.js");
+    expect(res.status).toBe(200);
+  });
+
+  it("an unknown root .js path also reaches assets (no SPA index needed)", async () => {
+    const res = await SELF.fetch("https://x/tracker.js");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("test tracker fixture");
+  });
+
+  it("mounts extra routes only on the requested app, before both fallbacks", async () => {
+    const routes = new Hono<{ Bindings: Env }>();
+    routes.get("/api/extra", (c) => c.text("extra"));
+    routes.get("/extra", (c) => c.text("extra page"));
+    const extended = createApp({ additionalRoutes: routes });
+
+    const response = await extended.request("/api/extra", undefined, env);
+    expect(await response.text()).toBe("extra");
+    expect(response.headers.get("x-request-id")).toBeTruthy();
+    const extraPage = await extended.request("/extra", undefined, env);
+    expect(await extraPage.text()).toBe("extra page");
+    for (const app of [selfHosted, createApp()]) {
+      const missing = await app.request("/api/extra", undefined, env);
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toEqual({ error: "not found" });
+    }
+  });
+
+  it("keeps built-in routes and asset handling when adding routes", async () => {
+    const routes = new Hono<{ Bindings: Env }>();
+    routes.get("/api/health", (c) => c.text("overridden"));
+    const app = createApp({ additionalRoutes: routes });
+    const health = await app.request("/api/health", undefined, env);
+    expect(await health.text()).toBe("ok");
+    const asset = await app.request("/assets/tracker.js", undefined, env);
+    expect(asset.status).toBe(200);
+    expect(await asset.text()).toContain("test tracker fixture");
+  });
+
+  it("routes /collect pageviews into analytics", async () => {
+    const response = await SELF.fetch(
+      "https://analytics.example/collect?sid=example.com&p=/&h=example.com&r=&ht=1",
+      {
+        headers: {
+          "user-agent": "Mozilla/5.0 AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+          "sec-ch-ua": '"Chromium";v="120"',
+          origin: "https://example.com",
+        },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    // the durable buffer actually recorded the event for realtime, keyed by
+    // the site's storage identity rather than its public domain
+    const ns = env.SITE_EVENTS!;
+    const rt = await ns.get(ns.idFromName(siteKey)).realtime();
+    expect(rt.pageviews30m).toBeGreaterThan(0);
   });
 });
 

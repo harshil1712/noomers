@@ -46,7 +46,6 @@
     "auth": "1.7.12",
     "better-sqlite3": "13.0.3",
     "drizzle-kit": "1.0.0-rc.4",
-    "node-mocks-http": "^1.14.1",
     "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
     "vite": "catalog:",

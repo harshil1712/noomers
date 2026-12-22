@@ -1,11 +1,5 @@
 import { getFiltersFromSearchParams } from "../worker/lib/utils";
-import { describe, test, expect, beforeEach, afterEach, vi } from "vite-plus/test";
-import dayjs from "dayjs";
-import utc from "dayjs/plugin/utc";
-import timezone from "dayjs/plugin/timezone";
-
-dayjs.extend(utc);
-dayjs.extend(timezone);
+import { describe, test, expect } from "vite-plus/test";
 
 // test this getfiltersfromsearchparams function
 describe("getFiltersFromSearchParams", () => {

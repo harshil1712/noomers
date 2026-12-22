@@ -730,145 +730,36 @@ describe("trackPageview", () => {
     });
 
     describe("referrer query parameter tracking", () => {
-        test("should use ref parameter when document.referrer is missing", async () => {
-            // Mock location with ref parameter
-            Object.defineProperty(window, "location", {
-                writable: true,
-                value: {
-                    pathname: "/test-path",
-                    search: "?ref=external-site.com",
-                    host: "example.com",
-                },
-            });
+        test.each(["ref", "referer", "referrer", "source", "utm_source"])(
+            "should use %s parameter when document.referrer is missing",
+            async (param) => {
+                // Mock location with the referrer query parameter
+                Object.defineProperty(window, "location", {
+                    writable: true,
+                    value: {
+                        pathname: "/test-path",
+                        search: `?${param}=external-site.com`,
+                        host: "example.com",
+                    },
+                });
 
-            const client = new Client({
-                siteId: "test-site",
-                reporterUrl: "https://example.com/collect",
-                autoTrackPageviews: false,
-            });
+                const client = new Client({
+                    siteId: "test-site",
+                    reporterUrl: "https://example.com/collect",
+                    autoTrackPageviews: false,
+                });
 
-            await trackPageview(client);
+                await trackPageview(client);
 
-            expect(makeRequestMock).toHaveBeenCalledTimes(1);
-            expect(makeRequestMock).toHaveBeenCalledWith(
-                "https://example.com/collect",
-                expect.objectContaining({
-                    r: "external-site.com",
-                }),
-            );
-        });
-
-        test("should use referer parameter when document.referrer is missing", async () => {
-            // Mock location with referer parameter
-            Object.defineProperty(window, "location", {
-                writable: true,
-                value: {
-                    pathname: "/test-path",
-                    search: "?referer=external-site.com",
-                    host: "example.com",
-                },
-            });
-
-            const client = new Client({
-                siteId: "test-site",
-                reporterUrl: "https://example.com/collect",
-                autoTrackPageviews: false,
-            });
-
-            await trackPageview(client);
-
-            expect(makeRequestMock).toHaveBeenCalledTimes(1);
-            expect(makeRequestMock).toHaveBeenCalledWith(
-                "https://example.com/collect",
-                expect.objectContaining({
-                    r: "external-site.com",
-                }),
-            );
-        });
-
-        test("should use referrer parameter when document.referrer is missing", async () => {
-            // Mock location with referrer parameter
-            Object.defineProperty(window, "location", {
-                writable: true,
-                value: {
-                    pathname: "/test-path",
-                    search: "?referrer=external-site.com",
-                    host: "example.com",
-                },
-            });
-
-            const client = new Client({
-                siteId: "test-site",
-                reporterUrl: "https://example.com/collect",
-                autoTrackPageviews: false,
-            });
-
-            await trackPageview(client);
-
-            expect(makeRequestMock).toHaveBeenCalledTimes(1);
-            expect(makeRequestMock).toHaveBeenCalledWith(
-                "https://example.com/collect",
-                expect.objectContaining({
-                    r: "external-site.com",
-                }),
-            );
-        });
-
-        test("should use source parameter when document.referrer is missing", async () => {
-            // Mock location with source parameter
-            Object.defineProperty(window, "location", {
-                writable: true,
-                value: {
-                    pathname: "/test-path",
-                    search: "?source=external-site.com",
-                    host: "example.com",
-                },
-            });
-
-            const client = new Client({
-                siteId: "test-site",
-                reporterUrl: "https://example.com/collect",
-                autoTrackPageviews: false,
-            });
-
-            await trackPageview(client);
-
-            expect(makeRequestMock).toHaveBeenCalledTimes(1);
-            expect(makeRequestMock).toHaveBeenCalledWith(
-                "https://example.com/collect",
-                expect.objectContaining({
-                    r: "external-site.com",
-                }),
-            );
-        });
-
-        test("should use utm_source parameter when document.referrer is missing", async () => {
-            // Mock location with utm_source parameter
-            Object.defineProperty(window, "location", {
-                writable: true,
-                value: {
-                    pathname: "/test-path",
-                    search: "?utm_source=external-site.com",
-                    host: "example.com",
-                },
-            });
-
-            const client = new Client({
-                siteId: "test-site",
-                reporterUrl: "https://example.com/collect",
-                autoTrackPageviews: false,
-            });
-
-            await trackPageview(client);
-
-            expect(makeRequestMock).toHaveBeenCalledTimes(1);
-            expect(makeRequestMock).toHaveBeenCalledWith(
-                "https://example.com/collect",
-                expect.objectContaining({
-                    r: "external-site.com",
-                }),
-            );
-        });
+                expect(makeRequestMock).toHaveBeenCalledTimes(1);
+                expect(makeRequestMock).toHaveBeenCalledWith(
+                    "https://example.com/collect",
+                    expect.objectContaining({
+                        r: "external-site.com",
+                    }),
+                );
+            },
+        );
 
         test("should prioritize first matching referrer parameter in order", async () => {
             // Mock location with multiple referrer parameters

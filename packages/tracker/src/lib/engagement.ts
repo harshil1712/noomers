@@ -43,7 +43,7 @@ function getDocumentHeight(): number {
     );
 }
 
-export function computeScrollDepth(): number {
+function computeScrollDepth(): number {
     const documentHeight = getDocumentHeight();
     if (documentHeight <= 0) {
         return 0;
