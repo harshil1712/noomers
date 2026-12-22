@@ -3,7 +3,6 @@ import * as Cloudflare from "alchemy/Cloudflare";
 import * as Effect from "effect/Effect";
 import * as Config from "effect/Config";
 import * as Output from "alchemy/Output";
-import { fileURLToPath } from "node:url";
 import { PROJECT, APP_DOMAIN } from "./project.config";
 import eventsSchema from "./apps/web/pipelines/events.schema.json";
 
@@ -292,28 +291,6 @@ export const Web = Cloudflare.Website.Vite(
 
 export type WorkerEnv = Cloudflare.InferEnv<typeof Web>;
 
-// Static marketing site on the apex; www 301s to apex. Prod only for the
-// custom domain — previews run under preview URLs.
-export const Site = Cloudflare.Website.Astro(`${PROJECT.name}-site`, {
-  name: PREVIEW_NAME ? undefined : `${PROJECT.name}-site`,
-  // Absolute: the dev child spawns with cwd=rootDir; a relative path would
-  // resolve twice (apps/site/apps/site) and astro loses src/pages.
-  rootDir: fileURLToPath(new URL("./apps/site", import.meta.url)),
-  // Alchemy defaults Astro to server output (pages rendered in the Worker,
-  // so `_headers` never reaches the HTML); static deploys assets only.
-  astro: { output: "static" },
-  assets: { notFoundHandling: "404-page" },
-  domain:
-    isProd && !PREVIEW_NAME
-      ? { name: PROJECT.domain, redirects: [`www.${PROJECT.domain}`] }
-      : undefined,
-  preview: PREVIEW_NAME ? { of: `${PROJECT.name}-site`, name: PREVIEW_NAME } : undefined,
-  dev: { port: 1337, strictPort: true },
-  env: {
-    PUBLIC_APP_URL: APP_URL,
-  },
-});
-
 export default Alchemy.Stack(
   PROJECT.name,
   { providers: Cloudflare.providers(), state: Cloudflare.state() },
@@ -326,7 +303,6 @@ export default Alchemy.Stack(
     }
     if (EmailDomain) yield* EmailDomain;
     const web = yield* Web;
-    const site = yield* Site;
-    return { url: web.url, siteUrl: site.url };
+    return { url: web.url };
   }),
 );

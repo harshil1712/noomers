@@ -4,12 +4,11 @@ Guidance for coding agents working in this repository.
 
 ## Repository overview
 
-noomers is a pnpm monorepo for self-hosted, privacy-first web analytics on Cloudflare, built on the fastflare template: a Vite/TanStack Router/Kumo SPA + Hono API worker, a static Astro marketing site, a shared brand package, a browser/server tracker package, and one Alchemy stack.
+noomers is a pnpm monorepo for self-hosted, privacy-first web analytics on Cloudflare, built on the fastflare template: a Vite/TanStack Router/Kumo SPA + Hono API worker, a shared brand package, a browser/server tracker package, and one Alchemy stack.
 
 | Path                | Purpose                                                                                                                                                                                                                                                                          |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/web`          | app.noomers.com — SPA + Hono worker in `worker/`, D1 via repositories, Better Auth (email verification + Turnstile), the SiteEvents Durable Object, the Basin Pipeline binding, D1 migrations, Plausible-compatible APIs, tracker-script routes, and the owner-scoped dashboard. |
-| `apps/site`         | noomers.com apex — Astro static marketing site + blog.                                                                                                                                                                                                                           |
 | `packages/brand`    | noomers identity: wordmark logo, Kumo default theme (no custom colors/fonts).                                                                                                                                                                                                    |
 | `packages/tracker`  | Browser loader (`tracker.js`), ESM browser package, and server-side tracking package.                                                                                                                                                                                            |
 | `alchemy.run.ts`    | All infrastructure (Alchemy IaC). No resource is created any other way.                                                                                                                                                                                                          |
@@ -122,7 +121,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 ## Generated and build artifacts
 
 - Do not hand-edit `apps/web/public/tracker.js`; it is copied from the tracker build by the root build.
-- Do not hand-edit `src/routeTree.gen.ts`, `src/auth-schema.ts` (Better Auth CLI output), or `apps/site/src/env.d.ts` module declarations.
+- Do not hand-edit `src/routeTree.gen.ts`, `src/auth-schema.ts` (Better Auth CLI output).
 - Do not edit `dist/`, `.alchemy/`, coverage output, or other generated output.
 
 ## Coding conventions
@@ -165,22 +164,21 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 
 ## Design skills
 
-| Task                        | Skill                                                    |
-| --------------------------- | -------------------------------------------------------- |
-| New page/screen (esp. site) | `frontend-design` for direction, then `kumo-ui` to build |
-| Any apps/web UI             | `kumo-ui`                                                |
-| Tokens/branding/fonts       | `brand-tokens`                                           |
-| Motion/interaction          | `emil-design-eng` (no Framer Motion — CSS/WAAPI only)    |
-| Design review/polish        | `impeccable` (+ `npx impeccable detect`)                 |
-| Site/blog/UI copy           | `copywriting`, `copy-editing`; blog posts → `write-post` |
-| Before any UI PR            | `verify-ui`                                              |
+| Task                  | Skill                                                    |
+| --------------------- | -------------------------------------------------------- |
+| New page/screen       | `frontend-design` for direction, then `kumo-ui` to build |
+| Any apps/web UI       | `kumo-ui`                                                |
+| Tokens/branding/fonts | `brand-tokens`                                           |
+| Motion/interaction    | `emil-design-eng` (no Framer Motion — CSS/WAAPI only)    |
+| Design review/polish  | `impeccable` (+ `npx impeccable detect`)                 |
+| UI copy               | `copywriting`, `copy-editing`                            |
+| Before any UI PR      | `verify-ui`                                              |
 
 **Precedence:** project skills (`kumo-ui`, `brand-tokens`, `write-post`, `verify-ui`) and this file beat vendored skills — e.g. a vendored skill suggesting `dark:` classes, raw palette colors, new fonts or a new UI library is wrong here.
 
 ## Decisions — don't re-propose
 
 - **SPA, not SSR.** The app is a Vite single-page app; the worker serves assets + worker routes (`runWorkerFirst`, with `!/assets/*` negative pattern). No TanStack Start, no server rendering.
-- **Astro for marketing** (`apps/site`), static output, separate worker on the apex.
 - **Alchemy v2** (Effect style) owns all infra — no wrangler config files for deploy, no Terraform.
 - **Kumo UI** (`@cloudflare/kumo`) + Phosphor icons + Tailwind 4. No other component library; `cn()` comes from `@cloudflare/kumo`.
 - **Charts:** Kumo `TimeseriesChart` + consumer-installed `echarts` (no recharts).

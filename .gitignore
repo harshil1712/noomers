@@ -15,5 +15,4 @@ screenshots/
 playwright-report/
 test-results/
 apps/*/.astro/
-apps/site/dist/
 apps/web/public/tracker.js
