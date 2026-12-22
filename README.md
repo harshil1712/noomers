@@ -28,7 +28,7 @@ site visitor ──GET/POST /collect──▶ apps/web worker (Hono)
                           Basin SQL  ←── /api/v1/query + /api/dashboard/*
 ```
 
-`apps/web` serves the SPA and every worker route (`/api/*`, `/collect`, `/:script`, `/realtime/:siteId`, `/favicon`, `/cache`). `apps/site` is a static Astro site on the apex. `packages/tracker` builds the loader/module/server tracker bundles. `packages/brand` holds shared logo/tokens/fonts. `alchemy.run.ts` owns all infrastructure.
+`apps/web` serves the SPA and every worker route (`/api/*`, `/collect`, `/:script`, `/realtime/:siteId`, `/favicon`, `/cache`). `packages/tracker` builds the loader/module/server tracker bundles. `packages/brand` holds shared logo/tokens/fonts. `alchemy.run.ts` owns all infrastructure.
 
 ## Getting started (self-host)
 
