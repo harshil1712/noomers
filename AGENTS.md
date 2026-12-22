@@ -174,7 +174,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 | UI copy               | `copywriting`, `copy-editing`                            |
 | Before any UI PR      | `verify-ui`                                              |
 
-**Precedence:** project skills (`kumo-ui`, `brand-tokens`, `write-post`, `verify-ui`) and this file beat vendored skills — e.g. a vendored skill suggesting `dark:` classes, raw palette colors, new fonts or a new UI library is wrong here.
+**Precedence:** project skills (`kumo-ui`, `brand-tokens`, `verify-ui`) and this file beat vendored skills — e.g. a vendored skill suggesting `dark:` classes, raw palette colors, new fonts or a new UI library is wrong here.
 
 ## Decisions — don't re-propose
 
