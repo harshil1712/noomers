@@ -16,8 +16,9 @@ const isDev = ["true", "1", "yes", "on"].includes((process.env.ALCHEMY_DEV ?? ""
 const STAGE_SUFFIX = isProd ? "" : (process.env.PR_NAME ?? "dev");
 const nameSuffix = STAGE_SUFFIX ? `-${STAGE_SUFFIX}` : "";
 const pipelineSuffix = STAGE_SUFFIX ? `_${STAGE_SUFFIX.replaceAll("-", "_")}` : "";
+const RESOLVED_APP_DOMAIN = process.env.APP_DOMAIN?.trim() || APP_DOMAIN;
 const APP_URL = isProd
-  ? `https://${APP_DOMAIN}`
+  ? `https://${RESOLVED_APP_DOMAIN}`
   : (process.env.PUBLIC_APP_URL ?? "http://localhost:1338");
 
 // ---------------------------------------------------------------------------
@@ -164,7 +165,7 @@ const EventsPipeline = isDev
 // always-pass test pair so previews/e2e/local dev stay automatable.
 const TurnstileWidget = isProd
   ? Cloudflare.Turnstile.Widget(`${PROJECT.name}-turnstile`, {
-      domains: [APP_DOMAIN],
+      domains: [RESOLVED_APP_DOMAIN],
       mode: "managed",
     })
   : null;
@@ -227,7 +228,7 @@ export const Web = Cloudflare.Website.Vite(
       },
       // Custom domains only on the prod stage — dev/preview stages run on
       // workers.dev preview URLs and must never claim the zone.
-      domain: isProd && !PREVIEW_NAME ? { name: APP_DOMAIN } : undefined,
+      domain: isProd && !PREVIEW_NAME ? { name: RESOLVED_APP_DOMAIN } : undefined,
       preview: PREVIEW_NAME ? { of: `${PROJECT.name}-web`, name: PREVIEW_NAME } : undefined,
       assets: {
         notFoundHandling: "single-page-application" as const,
