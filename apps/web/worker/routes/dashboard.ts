@@ -319,17 +319,37 @@ export async function mutateGoal(c: Ctx, request: Request) {
   return Response.json({ ok: true });
 }
 
+const PROP_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
 /** GET /api/dashboard/props?event=<name>&key=<prop> */
 export async function props(c: Ctx, request: Request) {
   const u = searchParams(request);
   const eventName = u.get("event") || "";
   const key = u.get("key") || "";
-  if (!eventName || !/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
+  if (!eventName || !PROP_KEY_RE.test(key)) {
     return Response.json({ error: "event and key are required" }, { status: 400 });
   }
   return breakdown(c, request, `event:props:${key}` as SessionDimension, "events", undefined, {
     name: eventName,
   });
+}
+
+/** GET /api/dashboard/prop-keys?event=<name> — custom property keys sent with an event. */
+export async function propKeys(c: Ctx, request: Request) {
+  const { interval = "7d", site } = paramsFromUrl(request.url);
+  const event = searchParams(request).get("event")?.trim() ?? "";
+  if (!event) return Response.json({ error: "event is required" }, { status: 400 });
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const range = dateRange(interval, siteCtx.timezone);
+  if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
+  const keys = await c
+    .sessionAnalytics()
+    .getEventPropertyKeys(siteCtx.siteKey, range.startDate, range.endDate, {
+      ...getFiltersFromSearchParams(searchParams(request)),
+      name: event,
+    });
+  return Response.json({ keys: keys.filter((key) => PROP_KEY_RE.test(key)) });
 }
 
 /** Steps starting with "/" are pages; anything else is an event name. */
@@ -432,6 +452,7 @@ export const dashboardApi = new Hono<{
   .get("/api/dashboard/goals", (c) => goals(c.get("ctx"), c.req.raw))
   .post("/api/dashboard/goals", (c) => mutateGoal(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/props", (c) => props(c.get("ctx"), c.req.raw))
+  .get("/api/dashboard/prop-keys", (c) => propKeys(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/funnel", (c) => funnel(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/api-keys", (c) => listApiKeys(c.get("ctx")))
   .post("/api/dashboard/api-keys", (c) => createApiKey(c.get("ctx"), c.req.raw))

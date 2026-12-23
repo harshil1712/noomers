@@ -94,7 +94,8 @@ function AddGoalForm({ query, onDone }: { query: DashboardQuery; onDone: () => v
             error={error || undefined}
           />
           <Text variant="secondary" size="sm" DANGEROUS_className="mt-1 block">
-            Pages start with /, anything else is an event name.
+            Pages start with /, anything else is an event name. End a page with * to match
+            everything under it, like /blog/*.
           </Text>
         </div>
         {isEvent && (

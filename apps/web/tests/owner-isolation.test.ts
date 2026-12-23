@@ -470,6 +470,7 @@ describe("owner isolation", () => {
       `/api/dashboard/timeseries?site=${aliceSites[0]}&interval=7d`,
       `/api/dashboard/paths?site=${aliceSites[0]}&interval=7d`,
       `/api/dashboard/props?site=${aliceSites[0]}&interval=7d&event=Signup&key=author`,
+      `/api/dashboard/prop-keys?site=${aliceSites[0]}&interval=7d&event=Signup`,
       `/api/dashboard/goals?site=${aliceSites[0]}&interval=7d`,
     ];
     for (const surface of surfaces) {

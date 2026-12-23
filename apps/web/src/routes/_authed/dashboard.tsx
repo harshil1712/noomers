@@ -27,6 +27,7 @@ import { AddSiteDialog } from "../../components/dashboard/add-site-dialog";
 import { TrackerSnippetBlock } from "../../components/dashboard/tracker-snippet-block";
 import { FunnelTab } from "../../components/dashboard/funnel-tab";
 import { AddGoalDialog } from "../../components/dashboard/add-goal-dialog";
+import { EventProperties } from "../../components/dashboard/event-properties";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { toast } from "../../lib/toast";
 import { AccountUnavailableNotice } from "../../components/dashboard/account-unavailable-notice";
@@ -853,6 +854,9 @@ function BreakdownPanel({
         quiet={quiet}
         onGoalRemoved={reload}
       />
+      {active.card === "events" && query.filters.name && !quiet && (
+        <EventProperties query={query} event={query.filters.name} />
+      )}
     </Surface>
   );
 }

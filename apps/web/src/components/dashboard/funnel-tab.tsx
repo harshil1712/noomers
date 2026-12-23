@@ -102,7 +102,8 @@ function FunnelBuilder({
         ))}
       </div>
       <Text variant="secondary" size="sm" DANGEROUS_className="mt-2 block">
-        Pick a suggestion or type your own. Pages start with /, anything else is an event name.
+        Pick a suggestion or type your own. Pages start with /, anything else is an event name. End
+        a page with * to match everything under it, like /blog/*.
       </Text>
       <div className="mt-3 flex items-center gap-2">
         {rows.length < MAX_STEPS && (

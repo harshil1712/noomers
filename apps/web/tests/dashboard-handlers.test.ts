@@ -5,6 +5,7 @@ import {
   funnel,
   goals,
   mutateGoal,
+  propKeys,
   props,
   stats,
   timeseries,
@@ -207,6 +208,28 @@ describe("dashboard handlers (ported loader tests)", () => {
       undefined,
       expect.anything(),
     );
+  });
+
+  test("propKeys merges the event into the filters and drops invalid keys", async () => {
+    const getEventPropertyKeys = vi.fn().mockResolvedValue(["plan", "bad key!", "amount_cents"]);
+    const res = await propKeys(
+      ctx({ getEventPropertyKeys }),
+      url("prop-keys?site=x&event=signup&country=US"),
+    );
+    expect(res.status).toBe(200);
+    expect(getEventPropertyKeys).toHaveBeenCalledWith("x", expect.any(Date), expect.any(Date), {
+      country: "US",
+      name: "signup",
+    });
+    expect(await res.json()).toEqual({ keys: ["plan", "amount_cents"] });
+  });
+
+  test("propKeys rejects a blank event without querying", async () => {
+    const getEventPropertyKeys = vi.fn();
+    const res = await propKeys(ctx({ getEventPropertyKeys }), url("prop-keys?site=x&event=+"));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "event is required" });
+    expect(getEventPropertyKeys).not.toHaveBeenCalled();
   });
 
   test("stats returns metrics plus the previous period", async () => {

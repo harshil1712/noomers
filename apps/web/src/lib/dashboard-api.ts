@@ -156,8 +156,10 @@ export const dashboardApi = {
   },
   deleteGoal: (site: string, id: string) =>
     post<{ ok: boolean }>(`${DASH}/goals`, { intent: "delete", site, id }),
-  props: (q: DashboardQuery, event: string, key: string) =>
-    get<BreakdownResponse>(`${DASH}/props`, params(q, { event, key })),
+  props: (q: DashboardQuery, event: string, key: string, signal?: AbortSignal) =>
+    get<BreakdownResponse>(`${DASH}/props`, params(q, { event, key }), signal),
+  propKeys: (q: DashboardQuery, event: string, signal?: AbortSignal) =>
+    get<{ keys: string[] }>(`${DASH}/prop-keys`, params(q, { event }), signal),
   breakdown: (card: BreakdownCard, q: DashboardQuery, signal?: AbortSignal) =>
     get<BreakdownResponse>(`${DASH}/${card}`, params(q), signal),
   funnel: (q: DashboardQuery, steps: string[], signal?: AbortSignal) =>
