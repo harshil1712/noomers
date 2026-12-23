@@ -193,11 +193,6 @@ describe("/api/dashboard/funnels", () => {
     ],
     ["duplicate steps", { intent: "create", site: "", name: "n", steps: ["/", "/"] }],
     ["blank name", { intent: "create", site: "", name: "  ", steps: ["/", "a"] }],
-    ["81-char name", { intent: "create", site: "", name: "n".repeat(81), steps: ["/", "a"] }],
-    [
-      "257-char step",
-      { intent: "create", site: "", name: "n", steps: ["/", `/${"p".repeat(256)}`] },
-    ],
     ["unknown key", { intent: "create", site: "", name: "n", steps: ["/", "a"], extra: true }],
   ])("invalid body: %s → 400", async (_label, body) => {
     const domain = await ownedSite();
@@ -213,6 +208,7 @@ describe("/api/dashboard/funnels", () => {
       name: "n".repeat(81),
       steps: ["/", "a"],
     });
+    expect(longName.status).toBe(400);
     expect(await longName.json()).toEqual({ error: "Funnel names can be at most 80 characters." });
     const longStep = await postFunnels({
       intent: "create",
@@ -220,6 +216,7 @@ describe("/api/dashboard/funnels", () => {
       name: "n",
       steps: ["/", `/${"p".repeat(256)}`],
     });
+    expect(longStep.status).toBe(400);
     expect(await longStep.json()).toEqual({ error: "Steps can be at most 256 characters." });
   });
 });

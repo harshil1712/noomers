@@ -73,7 +73,7 @@ After deploy, `tracker.js` is served from `https://app.<your-domain>/tracker.js`
 
 Server-side tracking is available through `@noomers/tracker`'s server entry. Leave `SERVER_EVENTS_TOKEN` unset on shared installations: it grants trusted ingestion for every site.
 
-Custom events are one call away: `noomers.track("signup", { props: { plan: "pro" } })` (optional `revenue`, too). `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. Elements tagged with `data-noomers-event="name"` send `name` when clicked. See the [tracker README](packages/tracker/README.md) for the queueing stub and `data-debug`. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.
+Custom events are one call away: `window.noomers?.track("signup", { props: { plan: "pro" } })` (optional `revenue`, too). `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. Elements tagged with `data-noomers-event="name"` send `name` when clicked. See the [tracker README](packages/tracker/README.md) for the queueing stub and `data-debug`. Visits from localhost are not counted; test on your registered domain or a subdomain of it. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.
 
 ## Local development
 

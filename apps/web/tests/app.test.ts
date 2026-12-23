@@ -97,11 +97,27 @@ describe("worker", () => {
     );
 
     expect(response.status).toBe(200);
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
     // the durable buffer actually recorded the event for realtime, keyed by
     // the site's storage identity rather than its public domain
     const ns = env.SITE_EVENTS!;
     const rt = await ns.get(ns.idFromName(siteKey)).realtime();
     expect(rt.pageviews30m).toBeGreaterThan(0);
+  });
+
+  it("collect error responses carry Access-Control-Allow-Origin", async () => {
+    const response = await SELF.fetch(
+      "https://analytics.example/collect?sid=unregistered.test&p=/&h=unregistered.test",
+      {
+        headers: {
+          "user-agent": "Mozilla/5.0 AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+          "sec-ch-ua": '"Chromium";v="120"',
+        },
+      },
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
   });
 });
 

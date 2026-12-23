@@ -45,7 +45,9 @@ export function FunnelTab({
         setListError(false);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setListError(true);
+        if (controller.signal.aborted) return;
+        setSaved(null);
+        setListError(true);
       });
     return () => {
       controller.abort();
@@ -197,12 +199,11 @@ function SaveFunnelForm({
       await dashboardApi.saveFunnel(site, trimmed, steps);
       onSaved();
     } catch (error) {
+      setSaving(false);
       toast.error(
         "Couldn't save the funnel",
         error instanceof DashboardApiError ? error.message : "Try again.",
       );
-    } finally {
-      setSaving(false);
     }
   };
 

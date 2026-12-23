@@ -12,11 +12,16 @@ export type CacheLoaderBody = {
   ht: number;
 };
 
-/** Native tracker endpoint — own CORS/status behavior lives in collect.ts. */
+/** Native tracker endpoint, readable cross-origin; status behavior lives in analytics/collect.ts. */
 export function handleCollect(c: Context<{ Bindings: Env }>) {
   return surviveDisconnect(
     c,
-    collectRequestHandler(c.req.raw, c.env, c.req.raw.cf as Record<string, string>),
+    collectRequestHandler(c.req.raw, c.env, c.req.raw.cf as Record<string, string>).then(
+      (response) => {
+        response.headers.set("Access-Control-Allow-Origin", "*");
+        return response;
+      },
+    ),
   );
 }
 

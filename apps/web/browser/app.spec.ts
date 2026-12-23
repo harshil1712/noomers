@@ -486,11 +486,18 @@ test("a funnel can be saved, reopened and deleted", async ({ page }) => {
   await serveApp(page, true);
 
   const saved: { name: string; steps: string[] }[] = [];
+  let failNextList = false;
   await page.route(
     (url) => url.pathname === "/api/dashboard/funnels",
     (route) => {
       const request = route.request();
-      if (request.method() === "GET") return route.fulfill({ json: { funnels: saved } });
+      if (request.method() === "GET") {
+        if (failNextList) {
+          failNextList = false;
+          return route.fulfill({ status: 500, json: { error: "boom" } });
+        }
+        return route.fulfill({ json: { funnels: saved } });
+      }
       const body = request.postDataJSON() as {
         intent: string;
         name: string;
@@ -547,10 +554,15 @@ test("a funnel can be saved, reopened and deleted", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Show funnel" })).toHaveCount(0);
   await expect(page.getByText("2. signup")).toBeVisible();
 
-  // Delete it: the steps stay, the save form returns.
+  // Delete it, with the follow-up list load failing once: the steps stay on
+  // screen, no stale saved-funnel UI lingers, and Retry brings the save form.
+  failNextList = true;
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("button", { name: "Delete funnel" }).click();
+  await expect(page.getByText("Couldn't load saved funnels.")).toBeVisible();
   await expect(savedButton).toHaveCount(0);
   await expect(page.getByText("2. signup")).toBeVisible();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Couldn't load saved funnels.")).toHaveCount(0);
   await expect(page.getByLabel("Funnel name")).toBeVisible();
 });

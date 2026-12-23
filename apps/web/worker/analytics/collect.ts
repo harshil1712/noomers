@@ -476,7 +476,6 @@ function trackingPixelResponse({
   nextLastModifiedDate?: Date;
 } = {}): Response {
   const headers: HeadersInit = {
-    "Access-Control-Allow-Origin": "*",
     "Content-Type": "image/gif",
     Expires: "Mon, 01 Jan 1990 00:00:00 GMT",
     "Cache-Control": "no-cache",
