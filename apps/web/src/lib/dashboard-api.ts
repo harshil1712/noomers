@@ -144,6 +144,18 @@ export const dashboardApi = {
     get<TimeseriesResponse>(`${DASH}/timeseries`, params(q), signal),
   goals: (q: DashboardQuery, signal?: AbortSignal) =>
     get<{ goals: Goal[] }>(`${DASH}/goals`, params(q), signal),
+  createGoal: (
+    site: string,
+    goal: { type: "event" | "pageview"; value: string; currency?: string },
+  ) => {
+    const body = { intent: "create", site, type: goal.type, value: goal.value };
+    return post<{ ok: boolean }>(
+      `${DASH}/goals`,
+      goal.currency ? { ...body, currency: goal.currency } : body,
+    );
+  },
+  deleteGoal: (site: string, id: string) =>
+    post<{ ok: boolean }>(`${DASH}/goals`, { intent: "delete", site, id }),
   props: (q: DashboardQuery, event: string, key: string) =>
     get<BreakdownResponse>(`${DASH}/props`, params(q, { event, key })),
   breakdown: (card: BreakdownCard, q: DashboardQuery, signal?: AbortSignal) =>

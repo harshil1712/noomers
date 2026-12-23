@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Autocomplete, Button, Empty, Surface, Table, Text } from "@cloudflare/kumo";
+import { Button, Empty, Surface, Table, Text } from "@cloudflare/kumo";
 import { X } from "@phosphor-icons/react";
 import { dashboardApi, type DashboardQuery } from "../../lib/dashboard-api";
+import { PageOrEventInput, usePageEventSuggestions } from "./page-or-event-input";
 
 const MAX_STEPS = 8;
 
@@ -70,30 +71,7 @@ function FunnelBuilder({
   onSubmit: (steps: string[]) => void;
 }) {
   const [rows, setRows] = useState(initial);
-
-  /* suggestions: top pages + events for the interval, unfiltered */
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  useEffect(() => {
-    const controller = new AbortController();
-    const unfiltered = { ...query, filters: {} };
-    const labels = (rows: Awaited<ReturnType<typeof dashboardApi.breakdown>>["countsByProperty"]) =>
-      rows.flatMap((row) => (Array.isArray(row[0]) ? [row[0][1]] : [row[0]]));
-    Promise.all([
-      dashboardApi.breakdown("paths", unfiltered, controller.signal),
-      dashboardApi.breakdown("events", unfiltered, controller.signal),
-    ])
-      .then(([paths, events]) => {
-        if (!controller.signal.aborted) {
-          setSuggestions([
-            ...new Set([...labels(paths.countsByProperty), ...labels(events.countsByProperty)]),
-          ]);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      controller.abort();
-    };
-  }, [query.site, query.interval, query.nonce]);
+  const suggestions = usePageEventSuggestions(query);
 
   const draft = validSteps(rows);
   const updateRow = (index: number, value: string) =>
@@ -105,23 +83,12 @@ function FunnelBuilder({
         {rows.map((row, index) => (
           <div key={index} className="flex items-end gap-2">
             <div className="min-w-0 flex-1">
-              <Autocomplete
-                items={suggestions}
-                value={row}
-                onValueChange={(value) => updateRow(index, String(value))}
+              <PageOrEventInput
                 label={`Step ${index + 1}`}
-              >
-                <Autocomplete.InputGroup placeholder="/pricing or signup" />
-                <Autocomplete.Content>
-                  <Autocomplete.List>
-                    {(item: string) => (
-                      <Autocomplete.Item key={item} value={item}>
-                        {item}
-                      </Autocomplete.Item>
-                    )}
-                  </Autocomplete.List>
-                </Autocomplete.Content>
-              </Autocomplete>
+                value={row}
+                onChange={(value) => updateRow(index, value)}
+                suggestions={suggestions}
+              />
             </div>
             <Button
               variant="ghost"

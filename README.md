@@ -11,7 +11,7 @@ _noomers is sponsored by [Modem, your dev-team's auto-triage PM](https://modem.d
 - **Host-checked collection** — events are only counted when the Origin and page host match the site's registered domain or a subdomain. A non-browser client can still fake those headers; use the server tracker with `SERVER_EVENTS_TOKEN` for events that must be trustworthy. Collection is rate-limited per IP+site.
 - **Realtime** — a per-site `SiteEvents` Durable Object buffers canonical events and serves live realtime aggregates over WebSocket.
 - **Full history** — events go straight to [Cloudflare Basin](https://developers.cloudflare.com/basin/) (Pipelines → R2 → Iceberg → Basin SQL), so there is no fixed retention limit.
-- **Dashboard** — a Better Auth–gated SPA at `app.<domain>` for verified, unsuspended users, with owner-scoped stats, timeseries, realtime, goals, and breakdown cards.
+- **Dashboard** — a Better Auth–gated SPA at `app.<domain>` for verified, unsuspended users, with owner-scoped stats, timeseries, realtime, goals you can add and remove, and breakdown cards.
 - **Funnels** — order-sensitive page/event funnels (2–8 steps) in the dashboard; a visitor counts toward a step only on the same UTC day and hostname as their earlier steps, and visitors who finish on a later day are not counted.
 - **Plausible-compatible APIs** — a subset of Plausible's Sites and Stats APIs, plus a data-shape-compatible event model and importer — **not** full parity.
 

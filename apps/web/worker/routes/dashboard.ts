@@ -11,8 +11,9 @@ import {
 } from "../analytics/stats-api";
 import type { R2SQLAPI, SessionDimension, SessionMetricsRow } from "../analytics/r2-sql";
 import { SitesRepository } from "../sites/repository";
-import { GoalsRepository, type GoalType } from "../goals/repository";
+import { GoalsRepository } from "../goals/repository";
 import { createDashboardSite, updateDashboardSite, deleteDashboardSite } from "./dashboard-sites";
+import { readJsonBody } from "../lib/json-body";
 import { listApiKeys, createApiKey, revokeApiKey } from "./dashboard-api-keys";
 
 const PAGE_SIZE = 10;
@@ -260,36 +261,59 @@ export async function goals(c: Ctx, request: Request) {
 }
 
 /** POST /api/dashboard/goals — create/delete a goal. */
-const goalAction = z.object({
-  site: z.string().min(1),
-  intent: z.enum(["create", "delete"]),
-  id: z.string().optional(),
-  name: z.string().optional(),
-  type: z.string().optional(),
-  value: z.string().optional(),
-  currency: z.string().optional(),
-});
+const goalMutation = z.discriminatedUnion("intent", [
+  z.object({
+    intent: z.literal("create"),
+    site: z.string().min(1),
+    type: z.enum(["event", "pageview"]),
+    value: z.string().min(1),
+    currency: z.string().optional(),
+  }),
+  z.object({
+    intent: z.literal("delete"),
+    site: z.string().min(1),
+    id: z.string().min(1),
+  }),
+]);
+
+function badRequest(message: string) {
+  return Response.json({ error: message }, { status: 400 });
+}
+
 export async function mutateGoal(c: Ctx, request: Request) {
-  const form = await request.formData();
-  const parsed = goalAction.safeParse(Object.fromEntries(form));
-  if (!parsed.success) {
-    return Response.json({ error: "Invalid goal action" }, { status: 400 });
-  }
-  const body = parsed.data;
+  const body = await readJsonBody(request, goalMutation);
+  if (body instanceof Response) return body;
   const siteCtx = await resolveSiteContext(c, body.site);
   if (siteCtx instanceof Response) return siteCtx;
   const repository = new GoalsRepository(c.env.DB, c.user.id);
   if (body.intent === "create") {
-    const goal = await repository.create({
-      siteId: siteCtx.domain,
-      name: body.name || "",
-      type: (body.type || "") as GoalType,
-      value: body.value || "",
-      currency: body.currency,
-    });
-    if (!goal) return Response.json({ error: "Site not found" }, { status: 404 });
+    const value = body.value.trim();
+    const name = body.type === "event" ? value : `Visit ${value}`;
+    const existing = await repository.list(siteCtx.domain);
+    if (
+      existing.some(
+        (goal) =>
+          goal.type === body.type &&
+          goal.value === value &&
+          Object.keys(goal.customProps).length === 0,
+      )
+    ) {
+      return badRequest("That goal already exists.");
+    }
+    try {
+      const goal = await repository.create({
+        siteId: siteCtx.domain,
+        name,
+        type: body.type,
+        value,
+        currency: body.currency,
+      });
+      if (!goal) return Response.json({ error: "Site not found" }, { status: 404 });
+    } catch (error) {
+      return badRequest(error instanceof Error ? error.message : "Invalid request");
+    }
   } else {
-    const deleted = await repository.delete(siteCtx.domain, body.id || "");
+    const deleted = await repository.delete(siteCtx.domain, body.id);
     if (!deleted) return Response.json({ error: "Goal not found" }, { status: 404 });
   }
   return Response.json({ ok: true });
