@@ -235,6 +235,50 @@ describe("R2SQLAPI", () => {
     expect(query).toContain("country = 'US' AND utm_source = 'newsletter'");
   });
 
+  test("matches source filters against the visit's landing page", async () => {
+    const { api, queryOf } = createR2SqlApi([]);
+    await api.getBasicMetrics(
+      "example.com",
+      new Date("2026-08-01T10:00:00.000Z"),
+      new Date("2026-08-02T00:00:00.000Z"),
+      { utmCampaign: "launch", country: "US" },
+      "event:name",
+    );
+    const query = queryOf().replace(/\s+/g, " ");
+    expect(query).toContain(
+      "FIRST_VALUE(utm_campaign) OVER ( PARTITION BY visitor_id, visit_number ORDER BY CASE WHEN event_type = 'pageview' THEN 0 ELSE 1 END, received_at, event_id ) END AS utm_campaign",
+    );
+    expect(query.match(/FIRST_VALUE/g)).toHaveLength(1);
+    // Visits already in progress keep their landing page, but only the range is counted.
+    expect(query).toContain("received_at >= '2026-08-01T00:00:00.000Z'");
+    expect(query).toContain("event_ts >= TRY_CAST('2026-08-01T10:00:00.000Z' AS TIMESTAMP)");
+  });
+
+  test("skips visit reconstruction when no source filter is set", async () => {
+    const { api, queryOf } = createR2SqlApi([]);
+    await api.getBasicMetrics(
+      "example.com",
+      new Date("2026-08-01T10:00:00.000Z"),
+      new Date("2026-08-02T00:00:00.000Z"),
+      { path: "/pricing" },
+      "event:name",
+    );
+    expect(queryOf()).not.toContain("visit_number");
+    expect(queryOf()).not.toContain("2026-08-01T00:00:00.000Z");
+  });
+
+  test("lists the property keys of the filtered events", async () => {
+    const { api, queryOf } = createR2SqlApi([
+      { event_properties: '{"plan":"pro","seats":3}' },
+      { event_properties: '{"billing":"annual","plan":"free"}' },
+    ]);
+    await expect(
+      api.getEventPropertyKeys("example.com", new Date(0), new Date(1), { name: "it's" }),
+    ).resolves.toEqual(["billing", "plan", "seats"]);
+    expect(queryOf()).toContain("event_name = 'it''s'");
+    expect(queryOf()).toContain("LIMIT 1000");
+  });
+
   test("renders Stats API filter operators", async () => {
     const { api, queryOf } = createR2SqlApi([]);
 
@@ -759,6 +803,19 @@ describe("getFunnel", () => {
     expect(query).toContain("duplicate_rank = 1");
   });
 
+  test("counts one pageview for only one of two consecutive page steps", async () => {
+    const { api, queryOf } = createR2SqlApi([]);
+    await api.getFunnel("example.com", new Date(0), new Date(1), {}, [
+      { type: "pageview", value: "/docs/*" },
+      { type: "pageview", value: "/docs/api" },
+      { type: "event", value: "signup" },
+    ]);
+    const query = queryOf().replace(/\s+/g, " ");
+    expect(query).toContain("strpos(pathname, '/docs/') = 1 AND event_ts >= ts_0");
+    expect(query).toContain("pathname = '/docs/api' AND event_ts > ts_1");
+    expect(query).toContain("event_name = 'signup' AND event_ts >= ts_2");
+  });
+
   test("returns zeros when no rows match", async () => {
     const { api } = createR2SqlApi([]);
     await expect(
@@ -801,6 +858,7 @@ describe("getGoalBreakdown", () => {
       { type: "pageview", value: "/thanks", customProps: {} },
     ]);
     expect(query).toContain("COUNT(DISTINCT visitor_id) AS visitors");
+    expect(query).toMatch(/visitor_id <> ''\s+AND event_type <> 'engagement'/);
     expect(query).toContain(
       "COUNT(DISTINCT CASE WHEN (event_type <> 'engagement' AND event_name = 'signup') THEN visitor_id END) AS u_0",
     );
@@ -822,6 +880,15 @@ describe("getGoalBreakdown", () => {
       anyUniques: 4,
       anyRevenue: null,
     });
+  });
+
+  test("page goals ending in * match by prefix; event goals stay literal", async () => {
+    const { query } = await captured([
+      { type: "pageview", value: "/it's/*", customProps: {} },
+      { type: "event", value: "click*", customProps: {} },
+    ]);
+    expect(query).toContain("event_type = 'pageview' AND strpos(pathname, '/it''s/') = 1");
+    expect(query).toContain("event_name = 'click*'");
   });
 
   test("custom props predicate escapes values", async () => {
@@ -1019,6 +1086,8 @@ describe("Basin SQL tenant-filter invariants", () => {
       { type: "pageview", value: "/" },
       { type: "event", value: "signup" },
     ]);
+    await api.getEventPropertyKeys(HOSTILE_SITE, start, end, { name: "signup" });
+    await api.getSessionMetrics(HOSTILE_SITE, start, end, { utmSource: "newsletter" });
     await api.getSessionBreakdown(HOSTILE_SITE, start, end, {}, "event:page");
     await api.getSessionBreakdown(HOSTILE_SITE, start, end, {}, "event:page", undefined, {
       orderBy: [{ field: "visitors", direction: "desc" }],
