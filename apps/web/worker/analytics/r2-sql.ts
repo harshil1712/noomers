@@ -812,7 +812,7 @@ export class R2SQLAPI {
     endDate: Date,
     filters: SearchFilters | R2StatsFilter[],
     steps: FunnelStep[],
-  ): Promise<Array<{ visitors: number; events: number }>> {
+  ): Promise<number[]> {
     const start = sqlString(startDate.toISOString());
     const end = sqlString(endDate.toISOString());
     const reached = [filtersToPredicate(filters), ...steps.map(eventPredicate)].map(
@@ -824,8 +824,7 @@ export class R2SQLAPI {
             )`,
     );
     const stepColumns = steps.map(
-      (step, i) => `COUNT(DISTINCT CASE WHEN ts_${i + 1} IS NOT NULL THEN visitor_id END) AS v_${i},
-                SUM(CASE WHEN ${eventPredicate(step)} THEN 1 ELSE 0 END) AS e_${i}`,
+      (_, i) => `COUNT(DISTINCT CASE WHEN ts_${i + 1} IS NOT NULL THEN visitor_id END) AS v_${i}`,
     );
     const [row = {}] = await this.query<Record<string, string | number | null>>(
       `WITH ${deduplicatedEventsCte(this.tables, siteId, start, end, FILTER_COLUMN_LIST)},
@@ -840,10 +839,7 @@ export class R2SQLAPI {
             FROM reached_${steps.length}`,
       endDate.getTime(),
     );
-    return steps.map((_, i) => ({
-      visitors: Number(row[`v_${i}`] || 0),
-      events: Number(row[`e_${i}`] || 0),
-    }));
+    return steps.map((_, i) => Number(row[`v_${i}`] || 0));
   }
 
   async getSessionBreakdown(

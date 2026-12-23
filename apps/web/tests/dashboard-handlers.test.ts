@@ -516,10 +516,7 @@ describe("funnel", () => {
     );
 
   test("maps pages and events to ordered steps and passes filters", async () => {
-    const getFunnel = vi.fn().mockResolvedValue([
-      { visitors: 10, events: 14 },
-      { visitors: 3, events: 5 },
-    ]);
+    const getFunnel = vi.fn().mockResolvedValue([10, 3]);
     const res = await funnel(ctx({ getFunnel }), request(["/", "signup"], "&utmSource=x"));
     expect(getFunnel).toHaveBeenCalledWith(
       "example.com",
@@ -533,8 +530,8 @@ describe("funnel", () => {
     );
     expect(await res.json()).toEqual({
       steps: [
-        { step: "/", visitors: 10, events: 14 },
-        { step: "signup", visitors: 3, events: 5 },
+        { step: "/", visitors: 10 },
+        { step: "signup", visitors: 3 },
       ],
     });
   });

@@ -414,9 +414,9 @@ function Dashboard() {
         <RealtimeTab realtime={realtime} />
       ) : tab === "funnel" ? (
         <FunnelTab
+          key={`${site}:${(search.steps ?? []).join("\n")}`}
           query={query}
           steps={search.steps ?? []}
-          hasFilters={Object.keys(filters).length > 0}
           onSubmit={(steps) => setSearch({ steps })}
         />
       ) : (

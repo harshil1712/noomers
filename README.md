@@ -12,7 +12,7 @@ _noomers is sponsored by [Modem, your dev-team's auto-triage PM](https://modem.d
 - **Realtime** — a per-site `SiteEvents` Durable Object buffers canonical events and serves live realtime aggregates over WebSocket.
 - **Full history** — events go straight to [Cloudflare Basin](https://developers.cloudflare.com/basin/) (Pipelines → R2 → Iceberg → Basin SQL), so there is no fixed retention limit.
 - **Dashboard** — a Better Auth–gated SPA at `app.<domain>` for verified, unsuspended users, with owner-scoped stats, timeseries, realtime, goals, and breakdown cards.
-- **Funnels** — order-sensitive page/event funnels (2–8 steps) in the dashboard; a visitor counts toward a step only on the same UTC day and hostname as their earlier steps, so cross-day conversions appear in event totals but not step visitors.
+- **Funnels** — order-sensitive page/event funnels (2–8 steps) in the dashboard; a visitor counts toward a step only on the same UTC day and hostname as their earlier steps, and visitors who finish on a later day are not counted.
 - **Plausible-compatible APIs** — a subset of Plausible's Sites and Stats APIs, plus a data-shape-compatible event model and importer — **not** full parity.
 
 ## Architecture

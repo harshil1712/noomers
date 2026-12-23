@@ -733,7 +733,7 @@ describe("entry/exit page dimensions", () => {
 
 describe("getFunnel", () => {
   test("chains ordered steps per visitor and maps counts", async () => {
-    const { api, queryOf } = createR2SqlApi([{ v_0: "10", e_0: "14", v_1: 3, e_1: 5 }]);
+    const { api, queryOf } = createR2SqlApi([{ v_0: "10", v_1: 3 }]);
     const result = await api.getFunnel(
       "example.com",
       new Date("2026-08-01T00:00:00.000Z"),
@@ -744,10 +744,7 @@ describe("getFunnel", () => {
         { type: "event", value: "it's" },
       ],
     );
-    expect(result).toEqual([
-      { visitors: 10, events: 14 },
-      { visitors: 3, events: 5 },
-    ]);
+    expect(result).toEqual([10, 3]);
     const query = queryOf().replace(/\s+/g, " ");
     expect(query).toContain(
       "MIN(CASE WHEN utm_source = 'newsletter' THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_0 FROM events",
@@ -769,10 +766,7 @@ describe("getFunnel", () => {
         { type: "pageview", value: "/" },
         { type: "event", value: "signup" },
       ]),
-    ).resolves.toEqual([
-      { visitors: 0, events: 0 },
-      { visitors: 0, events: 0 },
-    ]);
+    ).resolves.toEqual([0, 0]);
   });
 });
 

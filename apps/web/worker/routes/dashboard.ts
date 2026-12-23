@@ -338,7 +338,7 @@ export async function funnel(c: Ctx, request: Request) {
     getFiltersFromSearchParams(searchParams(request)),
     steps.map((value) => ({ type: value.startsWith("/") ? "pageview" : "event", value })),
   );
-  return Response.json({ steps: results.map((result, i) => ({ step: steps[i], ...result })) });
+  return Response.json({ steps: results.map((visitors, i) => ({ step: steps[i], visitors })) });
 }
 
 /** Card endpoints — URL segment → breakdown dimension/metric/transform. */

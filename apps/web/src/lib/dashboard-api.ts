@@ -149,7 +149,7 @@ export const dashboardApi = {
   breakdown: (card: BreakdownCard, q: DashboardQuery, signal?: AbortSignal) =>
     get<BreakdownResponse>(`${DASH}/${card}`, params(q), signal),
   funnel: (q: DashboardQuery, steps: string[], signal?: AbortSignal) =>
-    get<{ steps: { step: string; visitors: number; events: number }[] }>(
+    get<{ steps: { step: string; visitors: number }[] }>(
       `${DASH}/funnel`,
       params(q, { steps: JSON.stringify(steps) }),
       signal,
