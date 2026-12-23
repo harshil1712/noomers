@@ -33,6 +33,7 @@ vp install
 vp check            # format + lint (anti-slop) + typecheck — must be clean
 vp run -r test      # all package tests (apps/web runs under @cloudflare/vitest-plugin)
 vp run -r build     # all builds; copies tracker.js into apps/web/public
+(cd apps/web && vp run test:browser)   # Playwright app tests; CI runs these too
 vp install --frozen-lockfile
 ```
 
@@ -81,7 +82,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 ### Privacy
 
 - Never persist raw IP addresses or full user-agent strings.
-- Keep visitor identifiers site-scoped, hostname-scoped, salted, and daily rotating.
+- Keep visitor identifiers site-scoped, hostname-scoped (a leading `www.` is stripped from the hash input only, so `www.example.com` and `example.com` are one visitor), salted, and daily rotating.
 - Do not add cross-day, cross-site, or cross-device identity linking.
 - Strip ordinary query parameters and sensitive referrer query data unless a documented campaign field requires them.
 - Treat event properties as potentially sensitive. Do not log payloads, secrets, IPs, or identifiers.

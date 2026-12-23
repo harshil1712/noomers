@@ -2,8 +2,10 @@
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   cardBreakdown,
+  funnel,
   goals,
   mutateGoal,
+  propKeys,
   props,
   stats,
   timeseries,
@@ -208,6 +210,28 @@ describe("dashboard handlers (ported loader tests)", () => {
     );
   });
 
+  test("propKeys merges the event into the filters and drops invalid keys", async () => {
+    const getEventPropertyKeys = vi.fn().mockResolvedValue(["plan", "bad key!", "amount_cents"]);
+    const res = await propKeys(
+      ctx({ getEventPropertyKeys }),
+      url("prop-keys?site=x&event=signup&country=US"),
+    );
+    expect(res.status).toBe(200);
+    expect(getEventPropertyKeys).toHaveBeenCalledWith("x", expect.any(Date), expect.any(Date), {
+      country: "US",
+      name: "signup",
+    });
+    expect(await res.json()).toEqual({ keys: ["plan", "amount_cents"] });
+  });
+
+  test("propKeys rejects a blank event without querying", async () => {
+    const getEventPropertyKeys = vi.fn();
+    const res = await propKeys(ctx({ getEventPropertyKeys }), url("prop-keys?site=x&event=+"));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "event is required" });
+    expect(getEventPropertyKeys).not.toHaveBeenCalled();
+  });
+
   test("stats returns metrics plus the previous period", async () => {
     const getSessionMetrics = vi
       .fn()
@@ -368,20 +392,58 @@ describe("dashboard handlers (ported loader tests)", () => {
     );
   });
 
+  const goalCtx = async () => {
+    const env = { DB: (await import("cloudflare:test")).env.DB } as unknown as Env;
+    return { env, sessionAnalytics: () => ({}) as unknown as R2SQLAPI, user: USER };
+  };
+  const postGoal = (body: Record<string, string>) =>
+    new Request("http://x/api/dashboard/goals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
   test("mutateGoal create/delete round trip", async () => {
     await migrate();
     const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
     await seedSite(domain, { ownerId: USER.id });
-    const env = { DB: (await import("cloudflare:test")).env.DB } as unknown as Env;
-    const form = new FormData();
-    form.set("site", domain);
-    form.set("intent", "create");
-    form.set("name", "purchase");
-    form.set("type", "event");
-    form.set("value", "purchase");
+    const c = await goalCtx();
+    const created = await mutateGoal(
+      c,
+      postGoal({ site: domain, intent: "create", type: "event", value: "purchase" }),
+    );
+    expect(created.status).toBe(200);
+    const getGoalBreakdown = vi
+      .fn()
+      .mockResolvedValue({ visitors: 0, goals: [{ uniques: 0, total: 0 }], anyUniques: 0 });
+    const listGoals = async () => {
+      const list = await goals(
+        {
+          env: c.env,
+          sessionAnalytics: () => ({ getGoalBreakdown }) as unknown as R2SQLAPI,
+          user: USER,
+        },
+        url(`goals?site=${domain}&interval=7d`),
+      );
+      return list.json<{ goals: { id: string; name: string }[] }>();
+    };
+    const before = await listGoals();
+    expect(before.goals.map((g) => g.name)).toContain("purchase");
+    const id = before.goals.find((g) => g.name === "purchase")!.id;
+    const deleted = await mutateGoal(c, postGoal({ site: domain, intent: "delete", id }));
+    expect(deleted.status).toBe(200);
+    const after = await listGoals();
+    expect(after.goals.map((g) => g.name)).not.toContain("purchase");
+  });
+
+  test("mutateGoal derives the pageview goal name", async () => {
+    await migrate();
+    const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
+    await seedSite(domain, { ownerId: USER.id });
+    const c = await goalCtx();
     const res = await mutateGoal(
-      { env, sessionAnalytics: () => ({}) as unknown as R2SQLAPI, user: USER },
-      new Request("http://x/api/dashboard/goals", { method: "POST", body: form }),
+      c,
+      postGoal({ site: domain, intent: "create", type: "pageview", value: "/pricing" }),
     );
     expect(res.status).toBe(200);
     const getGoalBreakdown = vi
@@ -389,14 +451,91 @@ describe("dashboard handlers (ported loader tests)", () => {
       .mockResolvedValue({ visitors: 0, goals: [{ uniques: 0, total: 0 }], anyUniques: 0 });
     const list = await goals(
       {
-        env,
+        env: c.env,
         sessionAnalytics: () => ({ getGoalBreakdown }) as unknown as R2SQLAPI,
         user: USER,
       },
       url(`goals?site=${domain}&interval=7d`),
     );
     const body = await list.json<{ goals: { name: string }[] }>();
-    expect(body.goals.map((g) => g.name)).toContain("purchase");
+    expect(body.goals.map((g) => g.name)).toContain("Visit /pricing");
+  });
+
+  test("mutateGoal keeps the full value of a long page path", async () => {
+    await migrate();
+    const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
+    await seedSite(domain, { ownerId: USER.id });
+    const c = await goalCtx();
+    const path = `/${"p".repeat(99)}`;
+    const res = await mutateGoal(
+      c,
+      postGoal({ site: domain, intent: "create", type: "pageview", value: path }),
+    );
+    expect(res.status).toBe(200);
+    const getGoalBreakdown = vi
+      .fn()
+      .mockResolvedValue({ visitors: 0, goals: [{ uniques: 0, total: 0 }], anyUniques: 0 });
+    const list = await goals(
+      {
+        env: c.env,
+        sessionAnalytics: () => ({ getGoalBreakdown }) as unknown as R2SQLAPI,
+        user: USER,
+      },
+      url(`goals?site=${domain}&interval=7d`),
+    );
+    const body = await list.json<{ goals: { value: string; name: string }[] }>();
+    expect(body.goals).toHaveLength(1);
+    expect(body.goals[0].value).toBe(path);
+    expect(body.goals[0].name.length).toBeLessThanOrEqual(80);
+  });
+
+  test.each([
+    ["invalid type", { intent: "create", type: "scroll", value: "x" }],
+    ["blank value", { intent: "create", type: "event", value: "   " }],
+    ["bad currency", { intent: "create", type: "event", value: "purchase", currency: "XXQ" }],
+    ["unknown key", { intent: "create", type: "event", value: "x", extra: "y" }],
+  ])("mutateGoal rejects %s with 400", async (_name, fields) => {
+    await migrate();
+    const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
+    await seedSite(domain, { ownerId: USER.id });
+    const c = await goalCtx();
+    const res = await mutateGoal(
+      c,
+      postGoal({ site: domain, ...(fields as Record<string, string>) }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  test("mutateGoal rejects a duplicate goal", async () => {
+    await migrate();
+    const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
+    await seedSite(domain, { ownerId: USER.id });
+    const c = await goalCtx();
+    const first = await mutateGoal(
+      c,
+      postGoal({ site: domain, intent: "create", type: "event", value: "signup" }),
+    );
+    expect(first.status).toBe(200);
+    const dupe = await mutateGoal(
+      c,
+      postGoal({ site: domain, intent: "create", type: "event", value: "signup" }),
+    );
+    expect(dupe.status).toBe(400);
+    expect((await dupe.json<{ error: string }>()).error).toBe("That goal already exists.");
+  });
+
+  test("mutateGoal 404s for a site owned by someone else", async () => {
+    await migrate();
+    const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
+    const otherId = `other-${crypto.randomUUID().slice(0, 8)}`;
+    await seedUser({ id: otherId });
+    await seedSite(domain, { ownerId: otherId });
+    const c = await goalCtx();
+    const res = await mutateGoal(
+      c,
+      postGoal({ site: domain, intent: "create", type: "event", value: "signup" }),
+    );
+    expect(res.status).toBe(404);
   });
 });
 
@@ -505,5 +644,52 @@ describe("resolveSiteContext fail-closed", () => {
     );
     expect(res.status).toBe(403);
     expect(getSessionMetrics).not.toHaveBeenCalled();
+  });
+});
+
+describe("funnel", () => {
+  const request = (steps: unknown, extra = "") =>
+    url(
+      `funnel?site=example.com&interval=7d&steps=${encodeURIComponent(JSON.stringify(steps))}${extra}`,
+    );
+
+  test("maps pages and events to ordered steps and passes filters", async () => {
+    const getFunnel = vi.fn().mockResolvedValue([10, 3]);
+    const res = await funnel(ctx({ getFunnel }), request(["/", "signup"], "&utmSource=x"));
+    expect(getFunnel).toHaveBeenCalledWith(
+      "example.com",
+      expect.any(Date),
+      expect.any(Date),
+      { utmSource: "x" },
+      [
+        { type: "pageview", value: "/" },
+        { type: "event", value: "signup" },
+      ],
+    );
+    expect(await res.json()).toEqual({
+      steps: [
+        { step: "/", visitors: 10 },
+        { step: "signup", visitors: 3 },
+      ],
+    });
+  });
+
+  test.each([
+    ["one step", ["/"]],
+    ["nine steps", ["1", "2", "3", "4", "5", "6", "7", "8", "9"]],
+    ["duplicate steps", ["/", "/"]],
+    ["blank step", ["/", " "]],
+    ["non-string step", ["/", 1]],
+    ["not an array", "signup"],
+  ])("rejects %s", async (_name, steps) => {
+    const getFunnel = vi.fn();
+    const res = await funnel(ctx({ getFunnel }), request(steps));
+    expect(res.status).toBe(400);
+    expect(getFunnel).not.toHaveBeenCalled();
+  });
+
+  test("404s for a site the user does not own", async () => {
+    const res = await funnel(ctx({}, { db: siteDbStub(null) }), request(["/", "signup"]));
+    expect(res.status).toBe(404);
   });
 });

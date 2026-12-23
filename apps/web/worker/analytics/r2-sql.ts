@@ -86,6 +86,11 @@ export interface R2StatsFilter {
   values: string[];
 }
 
+export interface FunnelStep {
+  type: "event" | "pageview";
+  value: string;
+}
+
 export interface SessionTimeBucket {
   label: string;
   start: Date;
@@ -145,19 +150,43 @@ const FILTER_COLUMNS: Partial<Record<keyof SearchFilters, string>> = {
 
 const FILTER_COLUMN_LIST = Object.values(FILTER_COLUMNS);
 
+// Only a visit's landing page reliably carries these, so filters on them match
+// the visit's first pageview, like the visit:* dimensions.
+const VISIT_SOURCE_FIELDS: ReadonlySet<keyof SearchFilters> = new Set([
+  "referrer",
+  "utmSource",
+  "utmMedium",
+  "utmCampaign",
+  "utmTerm",
+  "utmContent",
+]);
+
 const KEEP_DEDUPLICATED_ROW = "(COALESCE(event_id, '') = '' OR duplicate_rank = 1)";
 
 function deduplicatedEventsCte(
   tables: readonly string[],
   siteId: string,
-  start: string,
-  end: string,
+  startDate: Date,
+  endDate: Date,
   columns: readonly string[],
-  cteName = "deduplicated_events",
+  filters: SearchFilters | R2StatsFilter[],
 ): string {
+  const filterFields = normalizeFilters(filters).map(({ field }) => field);
+  const sourceColumns = new Set(
+    filterFields.flatMap((field) =>
+      VISIT_SOURCE_FIELDS.has(field) ? [FILTER_COLUMNS[field]!] : [],
+    ),
+  );
+  // A visit in progress when the range starts still needs its landing page, so
+  // callers must apply the exact range themselves.
+  const start = sqlString((sourceColumns.size ? utcDayStart(startDate) : startDate).toISOString());
+  const end = sqlString(endDate.toISOString());
   const coreColumns = ["event_id", "received_at", "visitor_id", "event_type"];
   const selectColumns = [...coreColumns];
-  for (const column of columns) {
+  for (const column of [
+    ...columns,
+    ...filterFields.flatMap((field) => FILTER_COLUMNS[field] ?? []),
+  ]) {
     if (!selectColumns.includes(column)) {
       selectColumns.push(column);
     }
@@ -183,8 +212,7 @@ function deduplicatedEventsCte(
               )
               .join("\n            UNION ALL\n            ")}
         )`;
-  return `
-        ${cteName} AS (
+  const events = `(
             SELECT ${selectColumns.join(", ")},
                 ROW_NUMBER() OVER (
                     PARTITION BY COALESCE(event_id, '')
@@ -192,6 +220,44 @@ function deduplicatedEventsCte(
                 ) AS duplicate_rank
             FROM ${source}
         )`;
+  if (sourceColumns.size === 0) return `deduplicated_events AS ${events}`;
+  return `raw_events AS ${events},
+        visit_gaps AS (
+            SELECT *, LAG(received_at) OVER (
+                PARTITION BY visitor_id ORDER BY received_at, event_id
+            ) AS previous_received_at
+            FROM raw_events
+            WHERE ${KEEP_DEDUPLICATED_ROW}
+        ),
+        visit_numbers AS (
+            SELECT *, SUM(CASE
+                WHEN previous_received_at IS NULL
+                    OR to_unixtime(TRY_CAST(received_at AS TIMESTAMP))
+                        - to_unixtime(TRY_CAST(previous_received_at AS TIMESTAMP)) >= 1800
+                THEN 1 ELSE 0
+            END) OVER (
+                PARTITION BY visitor_id ORDER BY received_at, event_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+            ) AS visit_number
+            FROM visit_gaps
+        ),
+        deduplicated_events AS (
+            SELECT duplicate_rank, ${selectColumns
+              .map((column) =>
+                sourceColumns.has(column)
+                  ? `CASE WHEN visitor_id = '' THEN ${column} ELSE FIRST_VALUE(${column}) OVER (
+                PARTITION BY visitor_id, visit_number
+                ORDER BY CASE WHEN event_type = 'pageview' THEN 0 WHEN event_type = 'engagement' THEN 2 ELSE 1 END, received_at, event_id
+            ) END AS ${column}`
+                  : column,
+              )
+              .join(", ")}
+            FROM visit_numbers
+        )`;
+}
+
+function utcDayStart(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
 function sqlString(value: string): string {
@@ -205,8 +271,8 @@ function validateTableName(table: string): string {
   return table;
 }
 
-function filtersToPredicate(filters: SearchFilters | R2StatsFilter[]): string {
-  const normalized: R2StatsFilter[] = Array.isArray(filters)
+function normalizeFilters(filters: SearchFilters | R2StatsFilter[]): R2StatsFilter[] {
+  return Array.isArray(filters)
     ? filters
     : Object.entries(filters).flatMap(([field, value]) =>
         typeof value === "string"
@@ -219,7 +285,10 @@ function filtersToPredicate(filters: SearchFilters | R2StatsFilter[]): string {
             ]
           : [],
       );
-  const predicates = normalized
+}
+
+function filtersToPredicate(filters: SearchFilters | R2StatsFilter[]): string {
+  const predicates = normalizeFilters(filters)
     .map(({ field, operator, values }) => {
       const column = FILTER_COLUMNS[field];
       if (!column || values.length === 0) return "";
@@ -238,6 +307,14 @@ function filtersToPredicate(filters: SearchFilters | R2StatsFilter[]): string {
     .filter(Boolean)
     .join(" AND ");
   return predicates || "TRUE";
+}
+
+/** A page ending in "*" matches every path that starts with the rest of it. */
+function eventPredicate({ type, value }: FunnelStep): string {
+  if (type === "event") return `event_type <> 'engagement' AND event_name = ${sqlString(value)}`;
+  return value.endsWith("*")
+    ? `event_type = 'pageview' AND strpos(pathname, ${sqlString(value.slice(0, -1))}) = 1`
+    : `event_type = 'pageview' AND pathname = ${sqlString(value)}`;
 }
 
 function basicOrderExpression(field: R2OrderField): string {
@@ -410,9 +487,7 @@ export class R2SQLAPI {
     endDate: Date,
     filters: SearchFilters | R2StatsFilter[] = {},
   ): Promise<SessionMetrics> {
-    const lookbackDate = new Date(
-      Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate()),
-    );
+    const lookbackDate = utcDayStart(startDate);
     // Visitor IDs rotate at UTC midnight, so reading through that boundary
     // closes every session that began before the interval ended.
     const lastIntervalInstant = new Date(endDate.getTime() - 1);
@@ -425,15 +500,16 @@ export class R2SQLAPI {
     );
     const start = sqlString(startDate.toISOString());
     const end = sqlString(endDate.toISOString());
-    const lookback = sqlString(lookbackDate.toISOString());
-    const lookahead = sqlString(lookaheadDate.toISOString());
     const filterPredicate = filtersToPredicate(filters);
     const query = `
-            WITH ${deduplicatedEventsCte(this.tables, siteId, lookback, lookahead, [
-              "interactive",
-              "engagement_time",
-              ...FILTER_COLUMN_LIST,
-            ])},
+            WITH ${deduplicatedEventsCte(
+              this.tables,
+              siteId,
+              lookbackDate,
+              lookaheadDate,
+              ["interactive", "engagement_time", ...FILTER_COLUMN_LIST],
+              filters,
+            )},
             all_events AS (
                 SELECT
                     event_id,
@@ -568,7 +644,7 @@ export class R2SQLAPI {
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
         throw new Error(`Invalid event property key: ${key}`);
       }
-      propsExpression = `json_get_str(event_properties, ${sqlString(key)})`;
+      propsExpression = `json_as_text(event_properties, ${sqlString(key)})`;
       eventDimension = "event_properties";
     }
     const dimensionExpression = dimension
@@ -586,12 +662,14 @@ export class R2SQLAPI {
         } ELSE NULL END`
       : undefined;
     const eventsCte = `
-            ${deduplicatedEventsCte(this.tables, siteId, start, end, [
-              "pathname",
-              "hostname",
-              "event_name",
-              ...(eventDimension ? [eventDimension] : []),
-            ])},
+            ${deduplicatedEventsCte(
+              this.tables,
+              siteId,
+              startDate,
+              endDate,
+              ["pathname", "hostname", "event_name", ...(eventDimension ? [eventDimension] : [])],
+              filters,
+            )},
             events AS (
                 SELECT
                     visitor_id,
@@ -714,16 +792,12 @@ export class R2SQLAPI {
     const usesProps = goals.some((goal) => Object.keys(goal.customProps).length > 0);
     const usesRevenue = goals.some((goal) => goal.currency);
     const predicates = goals.map((goal) => {
-      const parts = [
-        goal.type === "pageview"
-          ? `event_type = 'pageview' AND pathname = ${sqlString(goal.value)}`
-          : `event_type <> 'engagement' AND event_name = ${sqlString(goal.value)}`,
-      ];
+      const parts = [eventPredicate(goal)];
       for (const [key, value] of Object.entries(goal.customProps)) {
         if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
           throw new Error(`Invalid goal property key: ${key}`);
         }
-        parts.push(`json_get_str(event_properties, ${sqlString(key)}) = ${sqlString(value)}`);
+        parts.push(`json_as_text(event_properties, ${sqlString(key)}) = ${sqlString(value)}`);
       }
       return `(${parts.join(" AND ")})`;
     });
@@ -754,17 +828,24 @@ export class R2SQLAPI {
             ,SUM(CASE WHEN ${revenuePreds.join(" OR ")} THEN 1 ELSE 0 END) AS any_rev_count`
       : "";
     const rows = await this.query<Record<string, string | number | null>>(
-      `WITH ${deduplicatedEventsCte(this.tables, siteId, start, end, [
-        "pathname",
-        "event_name",
-        ...(usesProps ? ["event_properties"] : []),
-        ...(usesRevenue ? ["revenue_amount", "revenue_currency"] : []),
-        ...FILTER_COLUMN_LIST,
-      ])}
+      `WITH ${deduplicatedEventsCte(
+        this.tables,
+        siteId,
+        startDate,
+        endDate,
+        [
+          "pathname",
+          "event_name",
+          ...(usesProps ? ["event_properties"] : []),
+          ...(usesRevenue ? ["revenue_amount", "revenue_currency"] : []),
+        ],
+        filters,
+      )}
             SELECT COUNT(DISTINCT visitor_id) AS visitors${goalColumns}${anyColumn}${anyRevColumn}
             FROM deduplicated_events
             WHERE ${KEEP_DEDUPLICATED_ROW}
                 AND visitor_id <> ''
+                AND event_type <> 'engagement'
                 AND ${filtersToPredicate(filters)}
                 AND TRY_CAST(received_at AS TIMESTAMP) >= TRY_CAST(${start} AS TIMESTAMP)
                 AND TRY_CAST(received_at AS TIMESTAMP) < TRY_CAST(${end} AS TIMESTAMP)`,
@@ -792,6 +873,84 @@ export class R2SQLAPI {
     };
   }
 
+  /** Property keys sent with the filtered events, read from their 1,000 most common payloads. */
+  async getEventPropertyKeys(
+    siteId: string,
+    startDate: Date,
+    endDate: Date,
+    filters: SearchFilters | R2StatsFilter[],
+  ): Promise<string[]> {
+    const rows = await this.query<{ event_properties: string }>(
+      `WITH ${deduplicatedEventsCte(
+        this.tables,
+        siteId,
+        startDate,
+        endDate,
+        ["event_properties"],
+        filters,
+      )}
+            SELECT event_properties
+            FROM deduplicated_events
+            WHERE ${KEEP_DEDUPLICATED_ROW}
+                AND event_properties <> ''
+                AND ${filtersToPredicate(filters)}
+                AND received_at >= ${sqlString(startDate.toISOString())}
+            GROUP BY event_properties
+            ORDER BY COUNT(*) DESC, event_properties
+            LIMIT 1000`,
+      endDate.getTime(),
+    );
+    return [
+      ...new Set(rows.flatMap((row) => Object.keys(JSON.parse(row.event_properties) as object))),
+    ].sort();
+  }
+
+  /**
+   * Ordered funnel. Visitor IDs rotate daily and are hostname-scoped, so every
+   * step must happen on the same UTC day and hostname. Filters pick who enters:
+   * they apply to the first step only, so someone who enters from a campaign
+   * still counts when they come back directly later that day to finish.
+   */
+  async getFunnel(
+    siteId: string,
+    startDate: Date,
+    endDate: Date,
+    filters: SearchFilters | R2StatsFilter[],
+    steps: FunnelStep[],
+  ): Promise<number[]> {
+    const start = sqlString(startDate.toISOString());
+    // One pageview can match two page steps ("/docs/*" then "/docs/api"), so
+    // consecutive page steps need a later pageview. An event can share its page's instant.
+    const after = (i: number) =>
+      steps[i].type === "pageview" && steps[i - 1].type === "pageview" ? ">" : ">=";
+    const reached = steps.map(
+      (step, i) => `
+            reached_${i} AS (
+                SELECT *, MIN(CASE WHEN ${eventPredicate(step)} AND ${i > 0 ? `event_ts ${after(i)} ts_${i - 1}` : filtersToPredicate(filters)}
+                    THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_${i}
+                FROM ${i > 0 ? `reached_${i - 1}` : "events"}
+            )`,
+    );
+    const stepColumns = steps.map(
+      (_, i) => `COUNT(DISTINCT CASE WHEN ts_${i} IS NOT NULL THEN visitor_id END) AS v_${i}`,
+    );
+    const [row = {}] = await this.query<Record<string, string | number | null>>(
+      `WITH ${deduplicatedEventsCte(this.tables, siteId, startDate, endDate, ["pathname", "event_name"], filters)},
+            events AS (
+                SELECT *, TRY_CAST(received_at AS TIMESTAMP) AS event_ts
+                FROM deduplicated_events
+                WHERE ${KEEP_DEDUPLICATED_ROW}
+                    AND visitor_id <> ''
+                    AND event_type <> 'engagement'
+                    AND received_at >= ${start}
+            ),${reached.join(",")}
+            SELECT ${stepColumns.join(",\n                ")}
+            FROM reached_${steps.length - 1}`,
+      endDate.getTime(),
+    );
+    return steps.map((_, i) => Number(row[`v_${i}`] || 0));
+  }
+
   async getSessionBreakdown(
     siteId: string,
     startDate: Date,
@@ -801,9 +960,7 @@ export class R2SQLAPI {
     timeBuckets?: SessionTimeBucket[],
     options: R2BreakdownOptions = {},
   ): Promise<{ rows: SessionMetricsRow[]; totalRows?: number }> {
-    const lookbackDate = new Date(
-      Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate()),
-    );
+    const lookbackDate = utcDayStart(startDate);
     const lastIntervalInstant = new Date(endDate.getTime() - 1);
     const lookaheadDate = new Date(
       Date.UTC(
@@ -833,7 +990,7 @@ export class R2SQLAPI {
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
         throw new Error(`Invalid event property key: ${key}`);
       }
-      eventDimensionSql = `json_get_str(event_properties, ${sqlString(key)})`;
+      eventDimensionSql = `json_as_text(event_properties, ${sqlString(key)})`;
       eventDimension = eventDimensionSql;
       dimensionColumns = ["event_properties", "event_name"];
     }
@@ -861,8 +1018,8 @@ export class R2SQLAPI {
             WITH ${deduplicatedEventsCte(
               this.tables,
               siteId,
-              sqlString(lookbackDate.toISOString()),
-              sqlString(lookaheadDate.toISOString()),
+              lookbackDate,
+              lookaheadDate,
               [
                 "interactive",
                 "engagement_time",
@@ -872,6 +1029,7 @@ export class R2SQLAPI {
                 ...dimensionColumns,
                 ...FILTER_COLUMN_LIST,
               ],
+              filters,
             )},
             all_events AS (
                 SELECT

@@ -9,7 +9,7 @@ import {
     isLocalhostAddress,
 } from "../shared/utils";
 import { buildCollectRequestParams } from "../shared/request";
-import type { EventProperties, EventRevenue } from "../shared/types";
+import type { CollectRequestParams, EventProperties, EventRevenue } from "../shared/types";
 
 export type TrackPageviewOpts = {
     url?: string;
@@ -39,15 +39,30 @@ function isIgnoredByStorage(): boolean {
     }
 }
 
-function shouldSkip(client: Client): boolean {
-    if (
-        !client.reportOnLocalhost &&
-        (isLocalhostAddress(window.location.hostname) ||
-            navigator.webdriver === true)
-    ) {
-        return true;
+function skipReason(client: Client): string | undefined {
+    if (!client.reportOnLocalhost) {
+        if (isLocalhostAddress(window.location.hostname)) {
+            return "localhost";
+        }
+        if (navigator.webdriver === true) {
+            return "automated browser";
+        }
     }
-    return isIgnoredByStorage();
+    if (isIgnoredByStorage()) {
+        return "noomers_ignore";
+    }
+    return undefined;
+}
+
+function send(client: Client, params: CollectRequestParams, label: string) {
+    if (client.debug) makeRequest(client.reporterUrl, params, label);
+    else makeRequest(client.reporterUrl, params);
+}
+
+function debugInfo(client: Client, message: string) {
+    if (client.debug) {
+        console.info(`[noomers] ${message}`);
+    }
 }
 
 function getCanonicalUrl() {
@@ -101,7 +116,9 @@ export async function trackPageview(
     const canonical = getCanonicalUrl();
     const location = canonical ?? window.location;
 
-    if (shouldSkip(client)) {
+    const skipped = skipReason(client);
+    if (skipped) {
+        debugInfo(client, `pageview skipped: ${skipped}`);
         return;
     }
 
@@ -126,7 +143,7 @@ export async function trackPageview(
 
     let hitType: string | undefined;
 
-    const send = (ht: string | undefined) => {
+    const sendPageview = (ht: string | undefined) => {
         const requestParams = buildCollectRequestParams(
             client.siteId,
             hostname,
@@ -135,14 +152,14 @@ export async function trackPageview(
             utmParams,
             ht,
         );
-        makeRequest(client.reporterUrl, requestParams);
+        send(client, requestParams, "pageview");
     };
 
     // If the page unloads while /cache is pending, flushPendingPageview sends
     // with the "1" fallback; otherwise the resolved ht is used. Either way the
     // pageview is sent exactly once.
     flushPendingPageview();
-    pendingPageview = send;
+    pendingPageview = sendPageview;
     try {
         const cacheStatus = await checkCacheStatus(
             client.reporterUrl,
@@ -154,9 +171,9 @@ export async function trackPageview(
         // The collect endpoint will handle the missing parameters
     }
 
-    if (pendingPageview === send) {
+    if (pendingPageview === sendPageview) {
         pendingPageview = undefined;
-        send(hitType);
+        sendPageview(hitType);
     }
 }
 
@@ -178,7 +195,9 @@ export async function trackEvent(
         throw new Error("Event name must be between 1 and 64 characters.");
     }
 
-    if (shouldSkip(client)) {
+    const skipped = skipReason(client);
+    if (skipped) {
+        debugInfo(client, `${eventName} skipped: ${skipped}`);
         return;
     }
 
@@ -204,5 +223,8 @@ export async function trackEvent(
         },
     );
 
-    makeRequest(client.reporterUrl, requestParams);
+    // Events must not overtake their own pageview: trackPageview holds its
+    // send until /cache resolves, so flush it first (with the "1" fallback).
+    flushPendingPageview();
+    send(client, requestParams, eventName);
 }

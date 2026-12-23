@@ -11,8 +11,9 @@ import {
 } from "../analytics/stats-api";
 import type { R2SQLAPI, SessionDimension, SessionMetricsRow } from "../analytics/r2-sql";
 import { SitesRepository } from "../sites/repository";
-import { GoalsRepository, type GoalType } from "../goals/repository";
+import { GoalsRepository } from "../goals/repository";
 import { createDashboardSite, updateDashboardSite, deleteDashboardSite } from "./dashboard-sites";
+import { readJsonBody } from "../lib/json-body";
 import { listApiKeys, createApiKey, revokeApiKey } from "./dashboard-api-keys";
 
 const PAGE_SIZE = 10;
@@ -260,52 +261,132 @@ export async function goals(c: Ctx, request: Request) {
 }
 
 /** POST /api/dashboard/goals — create/delete a goal. */
-const goalAction = z.object({
-  site: z.string().min(1),
-  intent: z.enum(["create", "delete"]),
-  id: z.string().optional(),
-  name: z.string().optional(),
-  type: z.string().optional(),
-  value: z.string().optional(),
-  currency: z.string().optional(),
-});
+const goalMutation = z.discriminatedUnion("intent", [
+  z
+    .object({
+      intent: z.literal("create"),
+      site: z.string().min(1),
+      type: z.enum(["event", "pageview"]),
+      value: z.string().min(1),
+      currency: z.string().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      intent: z.literal("delete"),
+      site: z.string().min(1),
+      id: z.string().min(1),
+    })
+    .strict(),
+]);
+
+function badRequest(message: string) {
+  return Response.json({ error: message }, { status: 400 });
+}
+
 export async function mutateGoal(c: Ctx, request: Request) {
-  const form = await request.formData();
-  const parsed = goalAction.safeParse(Object.fromEntries(form));
-  if (!parsed.success) {
-    return Response.json({ error: "Invalid goal action" }, { status: 400 });
-  }
-  const body = parsed.data;
+  const body = await readJsonBody(request, goalMutation);
+  if (body instanceof Response) return body;
   const siteCtx = await resolveSiteContext(c, body.site);
   if (siteCtx instanceof Response) return siteCtx;
   const repository = new GoalsRepository(c.env.DB, c.user.id);
   if (body.intent === "create") {
-    const goal = await repository.create({
-      siteId: siteCtx.domain,
-      name: body.name || "",
-      type: (body.type || "") as GoalType,
-      value: body.value || "",
-      currency: body.currency,
-    });
-    if (!goal) return Response.json({ error: "Site not found" }, { status: 404 });
+    const value = body.value.trim();
+    const name = body.type === "event" ? value : `Visit ${value}`.slice(0, 80);
+    const existing = await repository.list(siteCtx.domain);
+    if (
+      existing.some(
+        (goal) =>
+          goal.type === body.type &&
+          goal.value === value &&
+          Object.keys(goal.customProps).length === 0,
+      )
+    ) {
+      return badRequest("That goal already exists.");
+    }
+    try {
+      const goal = await repository.create({
+        siteId: siteCtx.domain,
+        name,
+        type: body.type,
+        value,
+        currency: body.currency,
+      });
+      if (!goal) return Response.json({ error: "Site not found" }, { status: 404 });
+    } catch (error) {
+      return badRequest(error instanceof Error ? error.message : "Invalid request");
+    }
   } else {
-    const deleted = await repository.delete(siteCtx.domain, body.id || "");
+    const deleted = await repository.delete(siteCtx.domain, body.id);
     if (!deleted) return Response.json({ error: "Goal not found" }, { status: 404 });
   }
   return Response.json({ ok: true });
 }
+
+const PROP_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 
 /** GET /api/dashboard/props?event=<name>&key=<prop> */
 export async function props(c: Ctx, request: Request) {
   const u = searchParams(request);
   const eventName = u.get("event") || "";
   const key = u.get("key") || "";
-  if (!eventName || !/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
+  if (!eventName || !PROP_KEY_RE.test(key)) {
     return Response.json({ error: "event and key are required" }, { status: 400 });
   }
   return breakdown(c, request, `event:props:${key}` as SessionDimension, "events", undefined, {
     name: eventName,
   });
+}
+
+/** GET /api/dashboard/prop-keys?event=<name> — custom property keys sent with an event. */
+export async function propKeys(c: Ctx, request: Request) {
+  const { interval = "7d", site } = paramsFromUrl(request.url);
+  const event = searchParams(request).get("event")?.trim() ?? "";
+  if (!event) return Response.json({ error: "event is required" }, { status: 400 });
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const range = dateRange(interval, siteCtx.timezone);
+  if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
+  const keys = await c
+    .sessionAnalytics()
+    .getEventPropertyKeys(siteCtx.siteKey, range.startDate, range.endDate, {
+      ...getFiltersFromSearchParams(searchParams(request)),
+      name: event,
+    });
+  return Response.json({ keys: keys.filter((key) => PROP_KEY_RE.test(key)) });
+}
+
+/** Steps starting with "/" are pages; anything else is an event name. */
+const funnelSteps = z
+  .array(z.string().trim().min(1).max(2048))
+  .min(2)
+  .max(8)
+  .refine((steps) => new Set(steps).size === steps.length);
+
+/** GET /api/dashboard/funnel?steps=["/","signup"] */
+export async function funnel(c: Ctx, request: Request) {
+  const { interval = "7d", site, steps: rawSteps = "" } = paramsFromUrl(request.url);
+  let steps: string[];
+  try {
+    steps = funnelSteps.parse(JSON.parse(rawSteps));
+  } catch {
+    return Response.json(
+      { error: "steps must be 2 to 8 different pages or events" },
+      { status: 400 },
+    );
+  }
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const range = dateRange(interval, siteCtx.timezone);
+  if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
+  const results = await c.sessionAnalytics().getFunnel(
+    siteCtx.siteKey,
+    range.startDate,
+    range.endDate,
+    getFiltersFromSearchParams(searchParams(request)),
+    steps.map((value) => ({ type: value.startsWith("/") ? "pageview" : "event", value })),
+  );
+  return Response.json({ steps: results.map((visitors, i) => ({ step: steps[i], visitors })) });
 }
 
 /** Card endpoints — URL segment → breakdown dimension/metric/transform. */
@@ -375,6 +456,8 @@ export const dashboardApi = new Hono<{
   .get("/api/dashboard/goals", (c) => goals(c.get("ctx"), c.req.raw))
   .post("/api/dashboard/goals", (c) => mutateGoal(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/props", (c) => props(c.get("ctx"), c.req.raw))
+  .get("/api/dashboard/prop-keys", (c) => propKeys(c.get("ctx"), c.req.raw))
+  .get("/api/dashboard/funnel", (c) => funnel(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/api-keys", (c) => listApiKeys(c.get("ctx")))
   .post("/api/dashboard/api-keys", (c) => createApiKey(c.get("ctx"), c.req.raw))
   .delete("/api/dashboard/api-keys/:id", (c) => revokeApiKey(c.get("ctx"), c.req.param("id")))

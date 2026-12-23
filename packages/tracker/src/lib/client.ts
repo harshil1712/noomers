@@ -15,6 +15,7 @@ export class Client {
     siteId: string;
     reporterUrl: string;
     reportOnLocalhost = false;
+    debug = false;
 
     _cleanupAutoTrackPageviews?: () => void;
     _cleanupEngagementLifecycle?: () => void;
@@ -26,6 +27,10 @@ export class Client {
 
         if (opts.reportOnLocalhost) {
             this.reportOnLocalhost = opts.reportOnLocalhost;
+        }
+
+        if (opts.debug) {
+            this.debug = opts.debug;
         }
 
         this._cleanupEngagementLifecycle = instrumentEngagementLifecycle(this);

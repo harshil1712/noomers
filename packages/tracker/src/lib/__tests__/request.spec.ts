@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { makeRequest, sendLifecycleRequest } from "../request";
 
@@ -168,5 +168,94 @@ describe("sendLifecycleRequest", () => {
             "https://example.com/collect",
             expect.objectContaining({ keepalive: true }),
         );
+    });
+});
+
+describe("makeRequest debug logging", () => {
+    const params = {
+        sid: "example",
+        h: "example.com",
+        p: "/signup",
+        r: "",
+        en: "signup",
+    };
+
+    let info: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        info = vi.spyOn(console, "info").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    async function flush() {
+        await vi.waitFor(() => expect(info).toHaveBeenCalled(), {
+            timeout: 500,
+        });
+    }
+
+    test("logs sent for a successful event", async () => {
+        vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("ok"))));
+        makeRequest("https://example.com/collect", { ...params }, "signup");
+        await flush();
+        expect(info).toHaveBeenCalledWith("[noomers] signup sent");
+    });
+
+    test("logs dropped with the reason from the response header", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() =>
+                Promise.resolve(
+                    new Response("", {
+                        headers: { "x-noomers-dropped": "bot" },
+                    }),
+                ),
+            ),
+        );
+        makeRequest("https://example.com/collect", { ...params }, "signup");
+        await flush();
+        expect(info).toHaveBeenCalledWith("[noomers] signup dropped: bot");
+    });
+
+    test("logs failed with status and body for a non-ok response", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() =>
+                Promise.resolve(new Response("Invalid event name", { status: 400 })),
+            ),
+        );
+        makeRequest("https://example.com/collect", { ...params }, "signup");
+        await flush();
+        expect(info).toHaveBeenCalledWith(
+            "[noomers] signup failed: 400 Invalid event name",
+        );
+    });
+
+    test("logs network error when fetch rejects", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() => Promise.reject(new TypeError("failed to fetch"))),
+        );
+        makeRequest("https://example.com/collect", { ...params }, "signup");
+        await flush();
+        expect(info).toHaveBeenCalledWith("[noomers] signup failed: network error");
+    });
+
+    test("stays silent without a debug label", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() =>
+                Promise.resolve(
+                    new Response("", { headers: { "x-noomers-dropped": "bot" } }),
+                ),
+            ),
+        );
+        makeRequest("https://example.com/collect", { ...params });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(info).not.toHaveBeenCalled();
     });
 });

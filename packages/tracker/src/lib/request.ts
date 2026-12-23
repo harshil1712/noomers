@@ -60,11 +60,15 @@ export function checkCacheStatus(
  * @param url The collect endpoint URL
  * @param params The parameters to send
  */
-export function makeRequest(url: string, params: CollectRequestParams) {
+export function makeRequest(
+    url: string,
+    params: CollectRequestParams,
+    debugLabel?: string,
+) {
     const isEvent = Boolean(params.en || params.et);
     // keepalive keeps the request alive across navigation/disconnect; no
     // timeout — the server registers ingest with waitUntil either way.
-    void fetch(
+    const sent = fetch(
         isEvent ? url : buildCollectUrl(url, params),
         isEvent
             ? {
@@ -75,7 +79,27 @@ export function makeRequest(url: string, params: CollectRequestParams) {
                   credentials: "omit",
               }
             : { method: "GET", keepalive: true, credentials: "omit" },
-    ).catch(() => {});
+    );
+    if (debugLabel === undefined) {
+        void sent.catch(() => {});
+        return;
+    }
+    void sent
+        .then(async (response) => {
+            const dropped = response.headers.get("x-noomers-dropped");
+            if (dropped) {
+                console.info(`[noomers] ${debugLabel} dropped: ${dropped}`);
+            } else if (!response.ok) {
+                console.info(
+                    `[noomers] ${debugLabel} failed: ${response.status} ${await response.text()}`,
+                );
+            } else {
+                console.info(`[noomers] ${debugLabel} sent`);
+            }
+        })
+        .catch(() => {
+            console.info(`[noomers] ${debugLabel} failed: network error`);
+        });
 }
 
 /**

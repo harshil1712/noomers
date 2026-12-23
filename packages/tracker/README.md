@@ -6,20 +6,16 @@ _For instructions on downloading and deploying the [noomers server](https://gith
 
 ## Usage
 
-In your browser-based web project:
+`@noomers/tracker` is not published to npm yet — install it from this repository (or use the `tracker.js` script tag, which needs no npm package at all).
 
-```bash
-npm install @noomers/tracker
-```
-
-Initialize noomers with your site ID and deployment URL:
+Initialize noomers with your site ID and the full `/collect` URL of your deployment:
 
 ```typescript
 import * as noomers from "@noomers/tracker";
 
 noomers.init({
     siteId: "your-unique-site-id",
-    deploymentUrl: "https://{subdomain-emitted-during-deploy}.pages.dev/",
+    reporterUrl: "https://app.<your-domain>/collect",
 });
 ```
 
@@ -40,7 +36,7 @@ import * as noomers from "@noomers/tracker";
 
 noomers.init({
     siteId: "your-unique-site-id",
-    deploymentUrl: "https://{subdomain-emitted-during-deploy}.pages.dev/",
+    reporterUrl: "https://app.<your-domain>/collect",
     autoTrackPageviews: false, // <- don't forget this
 });
 
@@ -58,6 +54,25 @@ noomers.trackEvent("Purchase", {
     revenue: { amount: "19.99", currency: "EUR" },
 });
 ```
+
+### Custom events with the script tag
+
+The `tracker.js` script tag exposes `window.noomers` once loaded — call `track` from your app code or event handlers:
+
+```js
+window.noomers?.track("signup", { props: { plan: "pro" } });
+window.noomers?.track("purchase", { revenue: { amount: "19.99", currency: "EUR" } });
+```
+
+`track` never throws into your page; invalid input is logged as a console warning. The `?.` also covers the script being blocked by an ad blocker. The stub below is only needed for calls made during page load, before the deferred script has run — it queues them, and the tracker drains the queue in order once loaded:
+
+```html
+<script>
+    window.noomers = window.noomers || { q: [], track() { this.q.push(arguments); } };
+</script>
+```
+
+Add `data-debug` to the script tag to log one line per pageview/event to the console: `sent`, `skipped: localhost|automated browser|noomers_ignore`, `dropped: bot|datacenter|client_hints|foreign_host` (the collector's drop reason), or `failed` with the HTTP status. With `data-debug` off, nothing is logged and requests are unchanged.
 
 ### Track Outbound Links
 

@@ -2,7 +2,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, runInDurableObject, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, it, expect, vi } from "vite-plus/test";
-import type { SiteEvents } from "../worker/site-events";
+import { SiteEvents } from "../worker/site-events";
 
 const ns = env.SITE_EVENTS as unknown as DurableObjectNamespace<SiteEvents>;
 
@@ -121,6 +121,71 @@ describe("SiteEvents", () => {
     await runDurableObjectAlarm(s as unknown as DurableObjectStub);
     const alarm = await run(s, async (instance) => instance.ctx.storage.getAlarm());
     expect(alarm).toBeNull();
+  });
+});
+
+describe("SiteEvents recentEvents", () => {
+  it("returns custom events newest first, excluding pageviews and engagement", async () => {
+    const s = stub();
+    await s.record(event({ event_type: "custom", event_name: "signup", pathname: "/pricing" }));
+    await s.record(event({ event_type: "pageview", pathname: "/other" }));
+    await s.record(event({ event_type: "engagement", event_name: "engagement" }));
+    await s.record(event({ event_type: "custom", event_name: "purchase", pathname: "/checkout" }));
+
+    const rt = await s.realtime();
+    expect(rt.recentEvents).toHaveLength(2);
+    expect(rt.recentEvents[0].name).toBe("purchase");
+    expect(rt.recentEvents[0].pathname).toBe("/checkout");
+    expect(rt.recentEvents[1].name).toBe("signup");
+    expect(rt.recentEvents[0].receivedAt).toBeGreaterThanOrEqual(rt.recentEvents[1].receivedAt);
+    expect(rt.recentEvents.every((e) => typeof e.receivedAt === "number")).toBe(true);
+  });
+
+  it("caps recentEvents at 20", async () => {
+    const s = stub();
+    for (let i = 0; i < 25; i++) {
+      await s.record(event({ event_type: "custom", event_name: `ev-${i}` }));
+    }
+    const rt = await s.realtime();
+    expect(rt.recentEvents).toHaveLength(20);
+    expect(rt.recentEvents[0].name).toBe("ev-24");
+    expect(rt.recentEvents[19].name).toBe("ev-5");
+  });
+
+  it("does not include event properties or visitor ids in recentEvents", async () => {
+    const s = stub();
+    await s.record(
+      event({ event_type: "custom", event_name: "signup", event_properties: '{"plan":"pro"}' }),
+    );
+    const rt = await s.realtime();
+    expect(Object.keys(rt.recentEvents[0]).sort()).toEqual(["name", "pathname", "receivedAt"]);
+  });
+
+  it("upgrades an old-schema events table missing event_name", async () => {
+    const s = stub();
+    await run(s, async (instance, ctx) => {
+      ctx.storage.sql.exec("DROP TABLE events");
+      ctx.storage.sql.exec(`
+        CREATE TABLE events (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          received_ms INTEGER NOT NULL,
+          visitor_id TEXT,
+          event_type TEXT,
+          pathname TEXT,
+          referrer TEXT,
+          country TEXT
+        )
+      `);
+      new SiteEvents(ctx, instance.env as unknown as Env);
+      const columns = ctx.storage.sql
+        .exec("SELECT name FROM pragma_table_info('events')")
+        .toArray() as unknown as { name: string }[];
+      expect(columns.map((c) => c.name)).toContain("event_name");
+    });
+    // recording still works on the upgraded table
+    await s.record(event({ event_type: "custom", event_name: "signup" }));
+    const rt = await s.realtime();
+    expect(rt.recentEvents[0].name).toBe("signup");
   });
 });
 

@@ -25,12 +25,18 @@ import { themeColor, useIsDark } from "../../lib/use-is-dark";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
 import { AddSiteDialog } from "../../components/dashboard/add-site-dialog";
 import { TrackerSnippetBlock } from "../../components/dashboard/tracker-snippet-block";
+import { FunnelTab } from "../../components/dashboard/funnel-tab";
+import { AddGoalDialog } from "../../components/dashboard/add-goal-dialog";
+import { EventProperties } from "../../components/dashboard/event-properties";
+import { ConfirmDialog } from "../../components/confirm-dialog";
+import { toast } from "../../lib/toast";
 import { AccountUnavailableNotice } from "../../components/dashboard/account-unavailable-notice";
 import {
   dashboardApi,
   type BreakdownCard,
   type BreakdownResponse,
   type DashboardQuery,
+  type Goal,
   type RealtimeStats,
   type TimeseriesResponse,
 } from "../../lib/dashboard-api";
@@ -109,6 +115,7 @@ interface SearchParams {
   site?: string;
   interval?: string;
   tab?: string;
+  steps?: string[];
   path?: string;
   name?: string;
   referrer?: string;
@@ -123,11 +130,12 @@ interface SearchParams {
   utmContent?: string;
 }
 
-const searchSchema = z.object(
-  Object.fromEntries(
+const searchSchema = z.object({
+  ...Object.fromEntries(
     ["site", "interval", "tab", ...FILTER_KEYS].map((key) => [key, z.optional(z.string())]),
   ),
-);
+  steps: z.optional(z.array(z.string())),
+});
 
 export const Route = createFileRoute("/_authed/dashboard")({
   validateSearch: (search: z.input<typeof searchSchema>): SearchParams => {
@@ -220,18 +228,23 @@ function Dashboard() {
 
   const interval = reportingPeriod(search.interval, "7d");
   const timezone = siteList?.find((s) => s.domain === (search.site ?? ""))?.timezone ?? "UTC";
-  const tab = search.tab === "realtime" ? "realtime" : "overview";
+  const tab =
+    search.tab === "realtime" ? "realtime" : search.tab === "funnel" ? "funnel" : "overview";
   useDocumentTitle(
-    site ? `${site} · ${tab === "realtime" ? "Realtime" : "Overview"}` : "Dashboard",
+    site
+      ? `${site} · ${tab === "realtime" ? "Realtime" : tab === "funnel" ? "Funnel" : "Overview"}`
+      : "Dashboard",
   );
   const filters = useMemo(() => {
     const out: Record<string, string> = {};
     for (const key of FILTER_KEYS) {
+      // Funnel steps already choose pages and events; these filters would zero every step.
+      if (tab === "funnel" && (key === "path" || key === "name")) continue;
       const value = search[key];
       if (value) out[key] = value;
     }
     return out;
-  }, [search]);
+  }, [search, tab]);
 
   const setSearch = (patch: Partial<SearchParams>) => {
     void navigate({ search: (prev: SearchParams) => ({ ...prev, ...patch }) });
@@ -304,6 +317,7 @@ function Dashboard() {
               variant="segmented"
               tabs={[
                 { value: "overview", label: "Overview" },
+                { value: "funnel", label: "Funnel" },
                 { value: "realtime", label: "Realtime" },
               ]}
               selectedValue={tab}
@@ -336,13 +350,19 @@ function Dashboard() {
                 <div className="mt-3">
                   <TrackerSnippetBlock domain={site || "example.com"} />
                 </div>
+                <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
+                  To record an action such as a signup, call this from your site:
+                </Text>
+                <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
+                  {'window.noomers?.track("signup")'}
+                </pre>
               </Dialog>
             </Dialog.Root>
           </div>
         </div>
       </div>
 
-      {tab === "overview" && Object.keys(filters).length > 0 && (
+      {tab !== "realtime" && Object.keys(filters).length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {FILTER_KEYS.filter((key) => filters[key]).map((key) => (
             <Badge key={key} variant="primary">
@@ -405,6 +425,13 @@ function Dashboard() {
         <DashboardSkeleton />
       ) : tab === "realtime" ? (
         <RealtimeTab realtime={realtime} />
+      ) : tab === "funnel" ? (
+        <FunnelTab
+          key={`${site}:${(search.steps ?? []).join("\n")}`}
+          query={query}
+          steps={search.steps ?? []}
+          onSubmit={(steps) => setSearch({ steps })}
+        />
       ) : (
         <OverviewTab
           query={query}
@@ -799,13 +826,16 @@ function BreakdownPanel({
   quiet?: boolean;
 }) {
   const [tab, setTab] = useState(panel.tabs[0].card);
+  const [version, setVersion] = useState(0);
   const active = panel.tabs.find((t) => t.card === tab) ?? panel.tabs[0];
+  const reload = () => setVersion((v) => v + 1);
   return (
     <Surface className="flex h-full flex-col rounded-xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <Text variant="heading3" as="h2">
           {panel.title}
         </Text>
+        {active.card === "goals" && <AddGoalDialog query={query} onAdded={reload} />}
         {panel.tabs.length > 1 && (
           <Tabs
             variant="underline"
@@ -816,6 +846,7 @@ function BreakdownPanel({
         )}
       </div>
       <BreakdownTable
+        key={version}
         card={active.card}
         filter={active.filter}
         query={query}
@@ -823,7 +854,11 @@ function BreakdownPanel({
         site={site}
         onError={onError}
         quiet={quiet}
+        onGoalRemoved={reload}
       />
+      {active.card === "events" && query.filters.name && !quiet && (
+        <EventProperties query={query} event={query.filters.name} />
+      )}
     </Surface>
   );
 }
@@ -836,6 +871,7 @@ function BreakdownTable({
   site,
   onError,
   quiet,
+  onGoalRemoved,
 }: {
   card: BreakdownCard | "goals" | "campaigns";
   filter?: FilterKey;
@@ -844,6 +880,7 @@ function BreakdownTable({
   site: string;
   onError?: (key: string, failed: boolean) => void;
   quiet?: boolean;
+  onGoalRemoved?: () => void;
 }) {
   const [dim, setDim] = useState(CAMPAIGN_DIMS[0]);
   const isCampaigns = card === "campaigns";
@@ -855,8 +892,7 @@ function BreakdownTable({
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const isGoals = card === "goals";
-  const [goalRevenue, setGoalRevenue] = useState<Record<string, string>>({});
-  const hasRevenue = isGoals && Object.values(goalRevenue).some((v) => v !== "-");
+  const [goalRows, setGoalRows] = useState<Goal[]>([]);
 
   useEffect(() => setPage(1), [realCard, query.site, query.interval, query.filters]);
   useEffect(() => {
@@ -872,24 +908,12 @@ function BreakdownTable({
             countsByProperty: goals.map((goal) => [
               goal.name,
               goal.conversions,
-              Math.round(goal.conversionRate),
+              goal.conversionRate,
             ]),
             page: 1,
             hasNextPage: false,
           });
-          setGoalRevenue(
-            Object.fromEntries(
-              goals.map((goal) => [
-                goal.name,
-                goal.currency
-                  ? new Intl.NumberFormat("en", {
-                      style: "currency",
-                      currency: goal.currency,
-                    }).format(goal.totalRevenue ?? 0)
-                  : "-",
-              ]),
-            ),
-          );
+          setGoalRows(goals);
         } else {
           const report = await dashboardApi.breakdown(
             realCard,
@@ -969,7 +993,9 @@ function BreakdownTable({
     return (
       <>
         {dimSelect}
-        <EmptyRows site={site} card={card} />
+        <div className="mt-3">
+          <EmptyRows site={site} card={card} />
+        </div>
         {pagination}
       </>
     );
@@ -999,14 +1025,14 @@ function BreakdownTable({
                 {isGoals ? "Conversions" : card === "events" ? "Events" : "Visitors"}
               </span>
             </Table.Head>
-            {hasRevenue && (
-              <Table.Head className="w-24 text-right">
-                <span className="mono-label">Revenue</span>
-              </Table.Head>
-            )}
             {secondaryMetric && (
               <Table.Head className="w-20 text-right">
                 <span className="mono-label">{secondaryMetric}</span>
+              </Table.Head>
+            )}
+            {isGoals && (
+              <Table.Head className="w-10">
+                <span className="sr-only">Remove</span>
               </Table.Head>
             )}
           </Table.Row>
@@ -1042,6 +1068,14 @@ function BreakdownTable({
                   ) : (
                     <span className="relative block truncate" title={rowLabel}>
                       {emptyDirect ? "Direct / None" : rowLabel}
+                      {isGoals && goalRows[index]?.currency && (
+                        <span className="block text-sm tabular-nums text-kumo-subtle">
+                          {new Intl.NumberFormat("en", {
+                            style: "currency",
+                            currency: goalRows[index].currency!,
+                          }).format(goalRows[index].totalRevenue ?? 0)}
+                        </span>
+                      )}
                     </span>
                   )}
                 </Table.Cell>
@@ -1050,18 +1084,43 @@ function BreakdownTable({
                     notation: row[1] >= 100000 ? "compact" : "standard",
                   }).format(row[1])}
                 </Table.Cell>
-                {hasRevenue && (
-                  <Table.Cell className="relative tabular-nums text-right">
-                    {goalRevenue[label(row[0])] ?? "-"}
-                  </Table.Cell>
-                )}
                 {secondaryMetric && (
                   <Table.Cell className="relative tabular-nums text-right">
                     {row[2] === undefined
                       ? "—"
                       : isGoals
-                        ? `${row[2]}%`
+                        ? new Intl.NumberFormat("en", {
+                            style: "percent",
+                            maximumFractionDigits: 1,
+                          }).format(row[2] / 100)
                         : row[2].toLocaleString("en")}
+                  </Table.Cell>
+                )}
+                {isGoals && goalRows[index] && (
+                  <Table.Cell className="relative px-1! text-right">
+                    <ConfirmDialog
+                      title="Remove this goal?"
+                      description="Your events are kept, and you can add the goal again at any time."
+                      confirmLabel="Remove goal"
+                      variant="destructive"
+                      trigger={
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<X size={16} />}
+                          aria-label={`Remove goal ${goalRows[index].name}`}
+                        />
+                      }
+                      onConfirm={async () => {
+                        try {
+                          await dashboardApi.deleteGoal(site, goalRows[index].id);
+                          onGoalRemoved?.();
+                        } catch {
+                          toast.error("Couldn't remove the goal", "Try again.");
+                          return false;
+                        }
+                      }}
+                    />
                   </Table.Cell>
                 )}
               </Table.Row>
@@ -1132,7 +1191,7 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
                 {stats.topPages.slice(0, 5).map((page) => (
                   <Table.Row key={page.pathname}>
                     <Table.Cell>
-                      <span className="truncate">{page.pathname}</span>
+                      <span className="block truncate">{page.pathname}</span>
                     </Table.Cell>
                     <Table.Cell className="tabular-nums text-right">{page.views}</Table.Cell>
                   </Table.Row>
@@ -1155,7 +1214,7 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
                     <span className="mono-label">Referrer</span>
                   </Table.Head>
                   <Table.Head className="w-24 text-right">
-                    <span className="mono-label">Visitors</span>
+                    <span className="mono-label">Views</span>
                   </Table.Head>
                 </Table.Row>
               </Table.Header>
@@ -1163,14 +1222,62 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
                 {stats.topReferrers.slice(0, 5).map((r) => (
                   <Table.Row key={r.referrer}>
                     <Table.Cell>
-                      <span className="truncate">{r.referrer || "Direct"}</span>
+                      <span className="block truncate">{r.referrer || "Direct"}</span>
                     </Table.Cell>
-                    <Table.Cell className="tabular-nums text-right">{r.visitors}</Table.Cell>
+                    <Table.Cell className="tabular-nums text-right">{r.views}</Table.Cell>
                   </Table.Row>
                 ))}
               </Table.Body>
             </Table>
           </div>
+        </Surface>
+      )}
+      {stats && (
+        <Surface className="rounded-xl p-4">
+          <Text variant="heading3" as="h2">
+            Recent events
+          </Text>
+          {stats.recentEvents.length === 0 ? (
+            <div className="mt-3">
+              <Empty
+                title="No recent events"
+                description='Send one with noomers.track("signup").'
+              />
+            </div>
+          ) : (
+            <div className="mt-3">
+              <Table layout="fixed">
+                <Table.Header>
+                  <Table.Row>
+                    <Table.Head>
+                      <span className="mono-label">Event</span>
+                    </Table.Head>
+                    <Table.Head>
+                      <span className="mono-label">Page</span>
+                    </Table.Head>
+                    <Table.Head className="w-28 whitespace-nowrap text-right">
+                      <span className="mono-label">Time</span>
+                    </Table.Head>
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {stats.recentEvents.map((event, index) => (
+                    <Table.Row key={`${event.receivedAt}-${index}`}>
+                      <Table.Cell>
+                        <span className="block truncate">{event.name}</span>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className="block truncate">{event.pathname}</span>
+                      </Table.Cell>
+                      <Table.Cell className="whitespace-nowrap tabular-nums text-right">
+                        {new Date(event.receivedAt).toLocaleTimeString()}
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table>
+            </div>
+          )}
         </Surface>
       )}
     </div>
@@ -1235,7 +1342,7 @@ function EmptyRows({ site, card }: { site: string; card: string }) {
     return (
       <Empty
         title="No goals yet"
-        description="Goals are created through the Sites API (PUT /api/v1/sites/goals)."
+        description="Add a goal to count how many visitors reach a page or send an event."
       />
     );
   }
@@ -1243,7 +1350,7 @@ function EmptyRows({ site, card }: { site: string; card: string }) {
     return (
       <Empty
         title="No custom events in this range"
-        description="Send events with the tracker's track() call."
+        description='Send one with noomers.track("signup") from your site.'
       />
     );
   }

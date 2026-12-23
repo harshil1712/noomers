@@ -31,8 +31,9 @@ export interface RealtimeStats {
   pageviews30m: number;
   pageviewsPerMinute: number[];
   topPages: { pathname: string; views: number }[];
-  topReferrers: { referrer: string; visitors: number }[];
-  topCountries: { country: string; visitors: number }[];
+  topReferrers: { referrer: string; views: number }[];
+  topCountries: { country: string; views: number }[];
+  recentEvents: { name: string; pathname: string; receivedAt: number }[];
 }
 
 export interface Goal {
@@ -143,10 +144,30 @@ export const dashboardApi = {
     get<TimeseriesResponse>(`${DASH}/timeseries`, params(q), signal),
   goals: (q: DashboardQuery, signal?: AbortSignal) =>
     get<{ goals: Goal[] }>(`${DASH}/goals`, params(q), signal),
-  props: (q: DashboardQuery, event: string, key: string) =>
-    get<BreakdownResponse>(`${DASH}/props`, params(q, { event, key })),
+  createGoal: (
+    site: string,
+    goal: { type: "event" | "pageview"; value: string; currency?: string },
+  ) => {
+    const body = { intent: "create", site, type: goal.type, value: goal.value };
+    return post<{ ok: boolean }>(
+      `${DASH}/goals`,
+      goal.currency ? { ...body, currency: goal.currency } : body,
+    );
+  },
+  deleteGoal: (site: string, id: string) =>
+    post<{ ok: boolean }>(`${DASH}/goals`, { intent: "delete", site, id }),
+  props: (q: DashboardQuery, event: string, key: string, signal?: AbortSignal) =>
+    get<BreakdownResponse>(`${DASH}/props`, params(q, { event, key }), signal),
+  propKeys: (q: DashboardQuery, event: string, signal?: AbortSignal) =>
+    get<{ keys: string[] }>(`${DASH}/prop-keys`, params(q, { event }), signal),
   breakdown: (card: BreakdownCard, q: DashboardQuery, signal?: AbortSignal) =>
     get<BreakdownResponse>(`${DASH}/${card}`, params(q), signal),
+  funnel: (q: DashboardQuery, steps: string[], signal?: AbortSignal) =>
+    get<{ steps: { step: string; visitors: number }[] }>(
+      `${DASH}/funnel`,
+      params(q, { steps: JSON.stringify(steps) }),
+      signal,
+    ),
   apiKeys: () => get<{ api_keys: ApiKey[] }>(`${DASH}/api-keys`, {}),
   createApiKey: (name: string, scope: ApiKey["scope"]) =>
     post<ApiKey & { key: string }>(`${DASH}/api-keys`, { name, scope }),

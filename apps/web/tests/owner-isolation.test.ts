@@ -291,7 +291,7 @@ describe("owner isolation", () => {
       "/api/dashboard/goals",
       bob,
       "POST",
-      form({ site: aliceSites[0], intent: "delete", id: aliceGoalId }),
+      JSON.stringify({ site: aliceSites[0], intent: "delete", id: aliceGoalId }),
     );
     expect(deniedDashboardGoal.status).toBe(404);
 
@@ -358,7 +358,7 @@ describe("owner isolation", () => {
       "/api/dashboard/goals",
       bob,
       "POST",
-      form({ site: aliceSites[0], intent: "create", name: "Stolen", type: "event", value: "x" }),
+      JSON.stringify({ site: aliceSites[0], intent: "create", type: "event", value: "x" }),
     );
     expect(foreignCreate.status).toBe(404);
     const foreignPropDelete = await SELF.fetch(`${ORIGIN}/api/v1/sites/custom-props/author`, {
@@ -381,7 +381,7 @@ describe("owner isolation", () => {
       "/api/dashboard/goals",
       bob,
       "POST",
-      form({ site: bobSite, intent: "delete", id: aliceGoalId }),
+      JSON.stringify({ site: bobSite, intent: "delete", id: aliceGoalId }),
     );
     expect(foreignGoalDelete.status).toBe(404);
 
@@ -470,6 +470,8 @@ describe("owner isolation", () => {
       `/api/dashboard/timeseries?site=${aliceSites[0]}&interval=7d`,
       `/api/dashboard/paths?site=${aliceSites[0]}&interval=7d`,
       `/api/dashboard/props?site=${aliceSites[0]}&interval=7d&event=Signup&key=author`,
+      `/api/dashboard/prop-keys?site=${aliceSites[0]}&interval=7d&event=Signup`,
+      `/api/dashboard/funnel?site=${aliceSites[0]}&interval=7d&steps=${encodeURIComponent(JSON.stringify(["/", "signup"]))}`,
       `/api/dashboard/goals?site=${aliceSites[0]}&interval=7d`,
     ];
     for (const surface of surfaces) {
