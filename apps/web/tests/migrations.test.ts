@@ -42,6 +42,7 @@ describe("D1 migration baseline", () => {
     expect(tombstoneColumns.results.map((r) => r.name)).toContain("site_key");
 
     expect(siteColumns.results.map((r) => r.name)).toContain("owner_id");
+    expect(siteColumns.results.map((r) => r.name)).toContain("collection_filters");
 
     const siteIndexes = await env.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sites'",
@@ -59,10 +60,16 @@ describe("D1 migration baseline", () => {
     await env.DB.prepare("INSERT INTO sites (domain, tracker_id, timezone) VALUES (?, ?, ?)")
       .bind(domain, "tracker-1", "Etc/UTC")
       .run();
-    const site = await env.DB.prepare("SELECT site_key FROM sites WHERE domain = ?")
+    const site = await env.DB.prepare(
+      "SELECT site_key, collection_filters FROM sites WHERE domain = ?",
+    )
       .bind(domain)
-      .first<{ site_key: string }>();
+      .first<{ site_key: string; collection_filters: string }>();
     expect(site?.site_key).toBe(domain);
+    expect(JSON.parse(site?.collection_filters ?? "{}")).toEqual({
+      allowedHostnames: [],
+      blockedReferrerHosts: [],
+    });
 
     await env.DB.prepare("INSERT INTO site_tombstones (domain) VALUES (?)")
       .bind(`dead-${domain}`)
@@ -71,6 +78,57 @@ describe("D1 migration baseline", () => {
       .bind(`dead-${domain}`)
       .first<{ site_key: string }>();
     expect(tombstone?.site_key).toBe(`dead-${domain}`);
+  });
+
+  test("collection_filters rejects malformed JSON at the database boundary", async () => {
+    const domain = `badjson${crypto.randomUUID().slice(0, 8)}.dev`;
+    await env.DB.prepare("INSERT INTO sites (domain, tracker_id, timezone) VALUES (?, ?, ?)")
+      .bind(domain, "tracker-bad-json", "Etc/UTC")
+      .run();
+    await expect(
+      env.DB.prepare("UPDATE sites SET collection_filters = ? WHERE domain = ?")
+        .bind("not-json", domain)
+        .run(),
+    ).rejects.toThrow();
+  });
+
+  test("fresh install: saved funnels key on site_key and cascade per owner", async () => {
+    const domain = `fresh-${crypto.randomUUID().slice(0, 8)}.test`;
+    const ownerA = await seedUser();
+    const ownerB = await seedUser();
+    const repository = new SitesRepository(env.DB, "tracker_id");
+    const siteA = await repository.create({ domain, ownerId: ownerA });
+    const siteB = await repository.create({ domain, ownerId: ownerB });
+
+    const inserted = await repository.create({
+      domain: `fresh-after-${crypto.randomUUID().slice(0, 8)}.test`,
+      ownerId: ownerA,
+    });
+    expect(inserted.domain).toBeTruthy();
+
+    await env.DB.prepare(
+      "INSERT INTO saved_funnels (site_id, name, steps) VALUES (?, 'Signup', ?), (?, 'Signup', ?)",
+    )
+      .bind(
+        siteA.siteKey,
+        JSON.stringify(["/", "signup"]),
+        siteB.siteKey,
+        JSON.stringify(["/", "start"]),
+      )
+      .run();
+    const count = (siteKey: string) =>
+      env.DB.prepare("SELECT COUNT(*) AS n FROM saved_funnels WHERE site_id = ?")
+        .bind(siteKey)
+        .first<{ n: number }>();
+    expect((await count(siteA.siteKey))?.n).toBe(1);
+    expect((await count(siteB.siteKey))?.n).toBe(1);
+
+    await expect(repository.delete(domain, ownerA)).resolves.toBe(siteA.siteKey);
+    expect((await count(siteA.siteKey))?.n).toBe(0);
+    expect((await count(siteB.siteKey))?.n).toBe(1);
+
+    const violations = await env.DB.prepare("PRAGMA foreign_key_check").all();
+    expect(violations.results).toEqual([]);
   });
 
   test("site deletion records a tombstone with its site_key", async () => {

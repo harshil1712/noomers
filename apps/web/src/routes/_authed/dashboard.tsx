@@ -271,7 +271,8 @@ function Dashboard() {
   };
 
   const query: DashboardQuery = { site, interval, filters, nonce };
-  const registered = sites?.includes(site);
+  const currentSite = siteList?.find((s) => s.domain === site);
+  const registered = Boolean(currentSite);
   const realtime = useRealtime(registered ? site : "");
   if (forbidden) return <AccountUnavailableNotice />;
   if (site && sites && !sitesError && !registered) {
@@ -326,50 +327,52 @@ function Dashboard() {
             {tab !== "realtime" && (
               <ReportingPeriod value={interval} onChange={(interval) => setSearch({ interval })} />
             )}
-            <Dialog.Root>
-              <Dialog.Trigger render={<Button variant="secondary">Tracking code</Button>} />
-              <Dialog size="lg" className="p-6">
-                <div className="mb-4 flex items-start justify-between gap-4">
-                  <Dialog.Title>Tracking code</Dialog.Title>
-                  <Dialog.Close
-                    aria-label="Close"
-                    render={(props) => (
-                      <Button
-                        {...props}
-                        variant="ghost"
-                        size="sm"
-                        icon={<X size={16} />}
-                        aria-label="Close"
-                      />
-                    )}
-                  />
-                </div>
-                <Dialog.Description>
-                  Paste this into the {"<head>"} of every page on {site || "example.com"}.
-                </Dialog.Description>
-                <div className="mt-3">
-                  <TrackerSnippetBlock domain={site || "example.com"} />
-                </div>
-                <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
-                  To count clicks on a button or link, add this attribute to it:
-                </Text>
-                <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
-                  {'data-noomers-event="cta_click"'}
-                </pre>
-                <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
-                  To record a signup or purchase, call this from your site once it succeeds:
-                </Text>
-                <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
-                  {
-                    'window.noomers?.track("signup")\nwindow.noomers?.track("purchase", { revenue: { amount: "19.99", currency: "USD" } })'
-                  }
-                </pre>
-                <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
-                  Visits from localhost aren&apos;t counted. If nothing shows up in Realtime, add
-                  data-debug to the script tag and check your browser console.
-                </Text>
-              </Dialog>
-            </Dialog.Root>
+            {currentSite && !sitesError && (
+              <Dialog.Root>
+                <Dialog.Trigger render={<Button variant="secondary">Tracking code</Button>} />
+                <Dialog size="lg" className="p-6">
+                  <div className="mb-4 flex items-start justify-between gap-4">
+                    <Dialog.Title>Tracking code</Dialog.Title>
+                    <Dialog.Close
+                      aria-label="Close"
+                      render={(props) => (
+                        <Button
+                          {...props}
+                          variant="ghost"
+                          size="sm"
+                          icon={<X size={16} />}
+                          aria-label="Close"
+                        />
+                      )}
+                    />
+                  </div>
+                  <Dialog.Description>
+                    Paste this into the {"<head>"} of every page on {currentSite.domain}.
+                  </Dialog.Description>
+                  <div className="mt-3">
+                    <TrackerSnippetBlock siteId={currentSite.snippetSiteId ?? currentSite.domain} />
+                  </div>
+                  <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
+                    To count clicks on a button or link, add this attribute to it:
+                  </Text>
+                  <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
+                    {'data-noomers-event="cta_click"'}
+                  </pre>
+                  <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
+                    To record a signup or purchase, call this from your site once it succeeds:
+                  </Text>
+                  <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
+                    {
+                      'window.noomers?.track("signup")\nwindow.noomers?.track("purchase", { revenue: { amount: "19.99", currency: "USD" } })'
+                    }
+                  </pre>
+                  <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
+                    Visits from localhost aren&apos;t counted. If nothing shows up in Realtime, add
+                    data-debug to the script tag and check your browser console.
+                  </Text>
+                </Dialog>
+              </Dialog.Root>
+            )}
           </div>
         </div>
       </div>

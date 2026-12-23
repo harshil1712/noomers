@@ -16,23 +16,23 @@ export class SavedFunnelsRepository {
     this.db = drizzle(database);
   }
 
-  async list(siteId: string): Promise<SavedFunnel[]> {
+  async list(siteKey: string): Promise<SavedFunnel[]> {
     return this.db
       .select({ name: savedFunnels.name, steps: savedFunnels.steps })
       .from(savedFunnels)
-      .where(eq(savedFunnels.siteId, siteId))
+      .where(eq(savedFunnels.siteId, siteKey))
       .orderBy(asc(savedFunnels.name));
   }
 
   async create(
-    siteId: string,
+    siteKey: string,
     name: string,
     steps: string[],
   ): Promise<"created" | "duplicate" | "limit"> {
     const existing = await this.db
       .select({ total: count() })
       .from(savedFunnels)
-      .where(eq(savedFunnels.siteId, siteId))
+      .where(eq(savedFunnels.siteId, siteKey))
       .get();
     if ((existing?.total ?? 0) >= MAX_SAVED_FUNNELS_PER_SITE) {
       return "limit";
@@ -40,16 +40,16 @@ export class SavedFunnelsRepository {
     // A race reaching 21 rows is harmless.
     const result = await this.db
       .insert(savedFunnels)
-      .values({ siteId, name, steps })
+      .values({ siteId: siteKey, name, steps })
       .onConflictDoNothing()
       .run();
     return result.meta.changes > 0 ? "created" : "duplicate";
   }
 
-  async delete(siteId: string, name: string): Promise<boolean> {
+  async delete(siteKey: string, name: string): Promise<boolean> {
     const result = await this.db
       .delete(savedFunnels)
-      .where(and(eq(savedFunnels.siteId, siteId), eq(savedFunnels.name, name)))
+      .where(and(eq(savedFunnels.siteId, siteKey), eq(savedFunnels.name, name)))
       .run();
     return result.meta.changes > 0;
   }

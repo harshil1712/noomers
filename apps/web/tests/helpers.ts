@@ -132,6 +132,19 @@ export async function seedSite(
   return siteKey;
 }
 
+/** goals/custom_properties are keyed by the site's opaque storage key; these
+ * helpers take the public domain and translate it. */
+async function siteKeyForDomain(domain: string): Promise<string> {
+  // Reject ambiguity: shared domains in tracker_id mode have several keys.
+  const row = await env.DB.prepare(
+    "SELECT MIN(site_key) AS site_key FROM sites WHERE domain = ? HAVING COUNT(*) = 1",
+  )
+    .bind(domain)
+    .first<{ site_key: string }>();
+  expect(row?.site_key, `site ${domain} must exist and be unambiguous`).toBeTruthy();
+  return row!.site_key;
+}
+
 export async function seedGoal(
   siteId: string,
   goal: {
@@ -143,17 +156,19 @@ export async function seedGoal(
   },
 ) {
   const id = goal.id ?? crypto.randomUUID();
+  const siteKey = await siteKeyForDomain(siteId);
   await env.DB.prepare(
     `INSERT INTO goals (id, site_id, name, type, value, custom_props) VALUES (?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, siteId, goal.name, goal.type, goal.value, JSON.stringify(goal.customProps ?? {}))
+    .bind(id, siteKey, goal.name, goal.type, goal.value, JSON.stringify(goal.customProps ?? {}))
     .run();
   return id;
 }
 
 export async function seedCustomProperty(siteId: string, property: string) {
+  const siteKey = await siteKeyForDomain(siteId);
   await env.DB.prepare(`INSERT INTO custom_properties (site_id, property) VALUES (?, ?)`)
-    .bind(siteId, property)
+    .bind(siteKey, property)
     .run();
 }
 

@@ -7,10 +7,15 @@ const UAParser =
   (UAParserDefault as unknown as { UAParser?: typeof UAParserDefault }).UAParser ?? UAParserDefault;
 import { isDatacenterAsn, lacksChromeClientHints, shouldDropBot } from "./bot";
 import { shouldDropForeignHost } from "./hostname";
+import { shouldDropByFilters } from "../../src/lib/collection-filters";
 import { hasServerEventsToken } from "./server-token";
 import { maskBrowserVersion } from "../lib/utils";
 import { getDailyVisitorSalt } from "./visitor-salt";
-import { SitesRepository, type SiteCollectionStatus } from "../sites/repository";
+import {
+  SitesRepository,
+  type SiteCollectionStatus,
+  type SiteIdentityMode,
+} from "../sites/repository";
 
 export interface SiteEventsStub {
   record(event: DurableEvent): Promise<void>;
@@ -26,18 +31,32 @@ export type CollectEnv = Partial<
   Pick<Env, "DB" | "SITE_EVENTS" | "EVENT_STREAM" | "SERVER_EVENTS_TOKEN" | "COLLECT_RATE_LIMIT">
 >;
 
+/** Optional per-site collection gate, consulted after the site resolves but
+ * before any event is written. Returning false denies collection; throwing is
+ * fail-closed. When unset, collection proceeds as usual.
+ * `onIngestFailure` registers one cleanup for an admitted event. It runs only
+ * before storage confirms ingestion (the pipeline, or realtime alone in local
+ * development). A gate that denies or throws owns its own cleanup. */
+export type CollectionGate = (site: {
+  siteKey: string;
+  ownerId: string | null;
+  eventType: NormalizedEvent["eventType"];
+  /** Register a single cleanup for an admitted event that never reaches storage. */
+  onIngestFailure: (release: () => Promise<void>) => void;
+}) => Promise<boolean>;
+
 export async function getSiteCollectionStatus(
   env: CollectEnv,
   siteId: string,
+  mode: SiteIdentityMode = "domain",
 ): Promise<SiteCollectionStatus | { status: "error" }> {
   if (!env.DB) return { status: "error" };
   try {
-    return await new SitesRepository(env.DB).collectionStatus(siteId);
+    return await new SitesRepository(env.DB, mode).collectionStatus(siteId);
   } catch (error) {
     console.error(
       JSON.stringify({
         message: "site collection status lookup failed",
-        siteId,
         error: error instanceof Error ? error.message : String(error),
       }),
     );
@@ -46,12 +65,10 @@ export async function getSiteCollectionStatus(
 }
 
 export function collectionStatusResponse(
-  status: SiteCollectionStatus | { status: "error" },
+  status: Exclude<SiteCollectionStatus, { status: "active" }> | { status: "error" },
   headers?: HeadersInit,
-): Response | null {
+): Response {
   switch (status.status) {
-    case "active":
-      return null;
     case "deleted":
       return new Response("Site deleted", { status: 410, headers });
     case "unknown":
@@ -394,6 +411,7 @@ export async function normalizeEvent(
 export async function recordNormalizedEvent(
   env: CollectEnv,
   event: NormalizedEvent,
+  onIngested?: () => void,
 ): Promise<void> {
   const durableEvent: DurableEvent = {
     schema_version: 2,
@@ -440,6 +458,8 @@ export async function recordNormalizedEvent(
     await env.EVENT_STREAM.send([
       durableEvent as unknown as import("cloudflare:pipelines").PipelineRecord,
     ]);
+    // Ingestion is confirmed — a later realtime failure must not undo it.
+    onIngested?.();
   }
   await namespace.get(namespace.idFromName(event.siteId)).record(durableEvent);
 }
@@ -667,7 +687,26 @@ export async function collectRequestHandler(
   request: Request,
   env: CollectEnv,
   extra: Record<string, string> = {}, // extra request properties (i.e. Cloudflare properties)
+  mode: SiteIdentityMode = "domain",
+  collectionGate?: CollectionGate,
 ) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Max-Age": "86400",
+      },
+    });
+  }
+  if (request.method !== "GET" && request.method !== "POST") {
+    return new Response(null, {
+      status: 405,
+      headers: { Allow: "GET, POST, OPTIONS", "Access-Control-Allow-Origin": "*" },
+    });
+  }
   const body = request.method === "POST" ? await readCollectBody(request) : "";
   if (body === null) {
     return new Response("Request body is too large", { status: 413 });
@@ -691,13 +730,9 @@ export async function collectRequestHandler(
   if (limited && !limited.success) {
     return new Response("Rate limit exceeded", { status: 429 });
   }
-  const collectionStatus = await getSiteCollectionStatus(env, siteId);
-  const statusResponse = collectionStatusResponse(collectionStatus);
-  if (statusResponse) {
-    return statusResponse;
-  }
+  const collectionStatus = await getSiteCollectionStatus(env, siteId, mode);
   if (collectionStatus.status !== "active") {
-    return new Response("Site registry unavailable", { status: 503 });
+    return collectionStatusResponse(collectionStatus);
   }
   const storageSiteId = collectionStatus.siteKey;
 
@@ -713,8 +748,20 @@ export async function collectRequestHandler(
     return trackingPixelResponse({ dropped: "client_hints" });
   }
 
-  if (!trusted && shouldDropForeignHost(request, params.h ?? "", siteId)) {
+  if (!trusted && shouldDropForeignHost(request, params.h ?? "", collectionStatus.domain)) {
     return trackingPixelResponse({ dropped: "foreign_host" });
+  }
+
+  if (
+    !trusted &&
+    shouldDropByFilters(
+      collectionStatus.collectionFilters,
+      request.headers.get("origin"),
+      params.h ?? "",
+      params.r ?? "",
+    )
+  ) {
+    return trackingPixelResponse({ dropped: "filtered" });
   }
 
   const event = parseEvent(params);
@@ -735,45 +782,79 @@ export async function collectRequestHandler(
     return new Response("Invalid engagement parameters", { status: 400 });
   }
 
-  const trustedIp = trusted
-    ? params.ip && params.ip.length <= 45 && /^[0-9a-f:.]+$/i.test(params.ip)
-      ? params.ip
-      : undefined
-    : undefined;
+  const eventType: NormalizedEvent["eventType"] =
+    engagement.engagementTime !== undefined
+      ? "engagement"
+      : event.eventName
+        ? "custom"
+        : "pageview";
+  let release: (() => Promise<void>) | undefined;
 
-  const utcDay = new Date().toISOString().slice(0, 10);
-  let visitorSalt: string;
-  try {
-    if (!env.DB) {
-      throw new Error("DB binding is not configured");
+  if (collectionGate) {
+    // A gate that admits an event may register cleanup for it; without the DO
+    // there is nowhere for the event to land, so admission is impossible.
+    if (!env.SITE_EVENTS) {
+      return new Response("Event recording failed", { status: 500 });
     }
-    visitorSalt = await getDailyVisitorSalt(env.DB, utcDay);
-  } catch (error) {
-    console.error(
-      JSON.stringify({
-        message: "visitor salt resolution failed",
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    );
-    return new Response("Visitor salt unavailable", { status: 500 });
+    try {
+      const allowed = await collectionGate({
+        siteKey: storageSiteId,
+        ownerId: collectionStatus.ownerId,
+        eventType,
+        onIngestFailure: (callback) => {
+          release = callback;
+        },
+      });
+      // Denials use the ordinary filtered-visit response.
+      if (allowed !== true) {
+        return trackingPixelResponse({ dropped: "filtered" });
+      }
+    } catch {
+      return collectionStatusResponse({ status: "error" });
+    }
   }
 
-  if (engagement.engagementTime !== undefined) {
+  try {
+    const trustedIp = trusted
+      ? params.ip && params.ip.length <= 45 && /^[0-9a-f:.]+$/i.test(params.ip)
+        ? params.ip
+        : undefined
+      : undefined;
+
+    const utcDay = new Date().toISOString().slice(0, 10);
+    let visitorSalt: string;
+    try {
+      if (!env.DB) {
+        throw new Error("DB binding is not configured");
+      }
+      visitorSalt = await getDailyVisitorSalt(env.DB, utcDay);
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          message: "visitor salt resolution failed",
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      return new Response("Visitor salt unavailable", { status: 500 });
+    }
+
+    const isEngagement = eventType === "engagement";
     const normalizedEvent = await normalizeEvent(
       request,
       {
         siteId: storageSiteId,
-        eventType: "engagement",
-        eventName: "engagement",
-        eventProperties: "",
+        eventType,
+        eventName: isEngagement ? "engagement" : event.eventName || "pageview",
+        eventProperties: isEngagement ? "" : event.eventProperties,
         host: pageHost(params.h),
         path: params.p,
         referrer: params.r,
-        interactive: false,
+        interactive: !isEngagement,
         engagementTime: engagement.engagementTime,
         scrollDepth: engagement.scrollDepth,
+        revenueAmount: event.revenueAmount,
+        revenueCurrency: event.revenueCurrency,
         suppliedIp: trustedIp,
-
         utmSource: params.us,
         utmMedium: params.um,
         utmCampaign: params.uc,
@@ -786,12 +867,16 @@ export async function collectRequestHandler(
     );
 
     try {
-      await recordNormalizedEvent(env, normalizedEvent);
+      // Realtime failure after confirmed ingestion must not undo admission.
+      await recordNormalizedEvent(env, normalizedEvent, () => {
+        release = undefined;
+      });
+      release = undefined; // local development without a pipeline
     } catch (error) {
       console.error(
         JSON.stringify({
           message: "event recording failed",
-          eventType: "engagement",
+          eventType: normalizedEvent.eventType,
           error: error instanceof Error ? error.message : String(error),
         }),
       );
@@ -799,45 +884,13 @@ export async function collectRequestHandler(
     }
 
     return trackingPixelResponse();
+  } finally {
+    if (release) {
+      try {
+        await release();
+      } catch {
+        console.error(JSON.stringify({ message: "collection gate cleanup failed" }));
+      }
+    }
   }
-
-  const normalizedEvent = await normalizeEvent(
-    request,
-    {
-      siteId: storageSiteId,
-      eventType: event.eventName ? "custom" : "pageview",
-      eventName: event.eventName || "pageview",
-      eventProperties: event.eventProperties,
-      host: pageHost(params.h),
-      path: params.p,
-      referrer: params.r,
-      interactive: true,
-      revenueAmount: event.revenueAmount,
-      revenueCurrency: event.revenueCurrency,
-      suppliedIp: trustedIp,
-      utmSource: params.us,
-      utmMedium: params.um,
-      utmCampaign: params.uc,
-      utmTerm: params.ut,
-      utmContent: params.uco,
-    },
-    visitorSalt,
-    utcDay,
-    extra,
-  );
-
-  try {
-    await recordNormalizedEvent(env, normalizedEvent);
-  } catch (error) {
-    console.error(
-      JSON.stringify({
-        message: "event recording failed",
-        eventType: normalizedEvent.eventType,
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    );
-    return new Response("Event recording failed", { status: 500 });
-  }
-
-  return trackingPixelResponse();
 }

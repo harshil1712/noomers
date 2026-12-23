@@ -3,8 +3,8 @@ import { CopySimple } from "@phosphor-icons/react";
 import { trackerSnippet } from "../../lib/tracker-snippet";
 import { toast } from "../../lib/toast";
 
-export function TrackerSnippetBlock({ domain }: { domain: string }) {
-  const snippet = trackerSnippet(domain);
+export function TrackerSnippetBlock({ siteId }: { siteId: string }) {
+  const snippet = trackerSnippet(siteId);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(snippet);

@@ -1,6 +1,12 @@
 import { readJsonBody } from "../lib/json-body";
 import { z } from "zod";
-import { SitesRepository } from "../sites/repository";
+import {
+  collectionFiltersSchema,
+  InvalidTimezoneError,
+  normalizeDomain,
+  SitesRepository,
+} from "../sites/repository";
+import { normalizeCollectionFilters } from "../../src/lib/collection-filters";
 import { deleteSite } from "../sites/service";
 import type { Ctx } from "./dashboard";
 
@@ -11,11 +17,18 @@ const createBody = z
   })
   .strict();
 
-const patchBody = z
-  .object({
-    timezone: z.string().min(1),
-  })
-  .strict();
+const patchBody = z.union([
+  z
+    .object({
+      timezone: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      collectionFilters: collectionFiltersSchema,
+    })
+    .strict(),
+]);
 
 function badRequest(message: string) {
   return Response.json({ error: message }, { status: 400 });
@@ -26,9 +39,13 @@ export async function createDashboardSite(c: Ctx, request: Request) {
   const body = await readJsonBody(request, createBody);
   if (body instanceof Response) return body;
   try {
-    const site = await new SitesRepository(c.env.DB).create({ ...body, ownerId: c.user.id });
+    const site = await new SitesRepository(c.env.DB, c.siteIdentityMode).create({
+      ...body,
+      ownerId: c.user.id,
+    });
+    const result = { domain: site.domain, timezone: site.timezone, trackerId: site.trackerId };
     return Response.json(
-      { domain: site.domain, timezone: site.timezone, trackerId: site.trackerId },
+      c.siteIdentityMode === "tracker_id" ? { ...result, snippetSiteId: site.trackerId } : result,
       { status: 201 },
     );
   } catch (error) {
@@ -36,19 +53,36 @@ export async function createDashboardSite(c: Ctx, request: Request) {
   }
 }
 
-/** PATCH /api/dashboard/sites/:domain — { timezone } → 200. */
+/** PATCH /api/dashboard/sites/:domain — either { timezone } or { collectionFilters } → 200. */
 export async function updateDashboardSite(c: Ctx, request: Request, domain: string) {
   const body = await readJsonBody(request, patchBody);
   if (body instanceof Response) return body;
   try {
-    const site = await new SitesRepository(c.env.DB).update(domain, c.user.id, {
-      timezone: body.timezone,
-    });
-    return site
-      ? Response.json({ domain: site.domain, timezone: site.timezone })
+    if ("timezone" in body) {
+      const site = await new SitesRepository(c.env.DB).update(domain, c.user.id, {
+        timezone: body.timezone,
+      });
+      return site
+        ? Response.json({ domain: site.domain, timezone: site.timezone })
+        : Response.json({ error: "Site not found" }, { status: 404 });
+    }
+
+    const normalized = normalizeCollectionFilters(body.collectionFilters, domain);
+    if (!normalized.ok) return badRequest(normalized.error);
+    const updated = await new SitesRepository(c.env.DB).updateCollectionFilters(
+      domain,
+      c.user.id,
+      normalized.filters,
+    );
+    return updated
+      ? Response.json({
+          domain: normalizeDomain(domain),
+          collectionFilters: normalized.filters,
+        })
       : Response.json({ error: "Site not found" }, { status: 404 });
   } catch (error) {
-    return badRequest(error instanceof Error ? error.message : "Invalid request");
+    if (error instanceof InvalidTimezoneError) return badRequest(error.message);
+    return Response.json({ error: "Site settings are temporarily unavailable." }, { status: 503 });
   }
 }
 

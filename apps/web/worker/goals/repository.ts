@@ -61,11 +61,10 @@ export class GoalsRepository {
   async list(siteId: string): Promise<Goal[]> {
     const result = await this.database
       .prepare(
-        `SELECT id, site_id, name, type, value, custom_props, currency, created_at
-                 FROM goals
-                 WHERE site_id = ?1 AND EXISTS
-                   (SELECT 1 FROM sites WHERE domain = ?1 AND owner_id = ?2)
-                 ORDER BY created_at ASC LIMIT ${MAX_GOALS_PER_SITE}`,
+        `SELECT g.id, s.domain AS site_id, g.name, g.type, g.value, g.custom_props, g.currency, g.created_at
+                 FROM goals g JOIN sites s ON g.site_id = s.site_key
+                 WHERE s.domain = ?1 AND s.owner_id = ?2
+                 ORDER BY g.created_at ASC LIMIT ${MAX_GOALS_PER_SITE}`,
       )
       .bind(siteId, this.ownerId)
       .all<GoalRow>();
@@ -127,13 +126,13 @@ export class GoalsRepository {
     const result = await this.database
       .prepare(
         `INSERT INTO goals (id, site_id, name, type, value, custom_props, currency, created_at)
-                 SELECT ?, ?, ?, ?, ?, ?, ?, ?
-                 WHERE (SELECT COUNT(*) FROM goals WHERE site_id = ?) < ?
-                   AND EXISTS (SELECT 1 FROM sites WHERE domain = ? AND owner_id = ?)`,
+                 SELECT ?, s.site_key, ?, ?, ?, ?, ?, ?
+                 FROM sites s
+                 WHERE s.domain = ? AND s.owner_id = ?
+                   AND (SELECT COUNT(*) FROM goals g WHERE g.site_id = s.site_key) < ?`,
       )
       .bind(
         goal.id,
-        goal.siteId,
         goal.name,
         goal.type,
         goal.value,
@@ -141,9 +140,8 @@ export class GoalsRepository {
         goal.currency,
         goal.createdAt,
         goal.siteId,
-        MAX_GOALS_PER_SITE,
-        goal.siteId,
         this.ownerId,
+        MAX_GOALS_PER_SITE,
       )
       .run();
     if (result.meta.changes === 0) {
@@ -157,8 +155,8 @@ export class GoalsRepository {
     const result = await this.database
       .prepare(
         `DELETE FROM goals
-                 WHERE id = ?1 AND site_id = ?2 AND EXISTS
-                   (SELECT 1 FROM sites WHERE domain = ?2 AND owner_id = ?3)`,
+                 WHERE id = ?1 AND site_id =
+                   (SELECT site_key FROM sites WHERE domain = ?2 AND owner_id = ?3)`,
       )
       .bind(id, siteId, this.ownerId)
       .run();

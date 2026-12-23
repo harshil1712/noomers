@@ -1,28 +1,52 @@
-import { collectRequestHandler, handleCacheHeaders } from "../analytics/collect";
+import {
+  collectRequestHandler,
+  handleCacheHeaders,
+  type CollectionGate,
+} from "../analytics/collect";
+import type { SiteIdentityMode } from "../sites/repository";
 import type { Context } from "hono";
-
-// A client disconnect must not cancel ingest: register the whole handler
-// synchronously on entry — the inner awaits happen after registration.
-function surviveDisconnect(c: Context<{ Bindings: Env }>, response: Promise<Response>) {
-  c.executionCtx.waitUntil(response.catch(() => {}));
-  return response;
-}
 
 export type CacheLoaderBody = {
   ht: number;
 };
 
-/** Native tracker endpoint, readable cross-origin; status behavior lives in analytics/collect.ts. */
-export function handleCollect(c: Context<{ Bindings: Env }>) {
-  return surviveDisconnect(
-    c,
-    collectRequestHandler(c.req.raw, c.env, c.req.raw.cf as Record<string, string>).then(
-      (response) => {
-        response.headers.set("Access-Control-Allow-Origin", "*");
-        return response;
-      },
-    ),
-  );
+/**
+ * Request-level collector entry — usable outside Hono and readable cross-origin.
+ * A client disconnect must not cancel ingest: the whole handler is registered
+ * with waitUntil synchronously on entry — the inner awaits happen after registration.
+ */
+export function handleCollectRequest(
+  request: Request,
+  env: Env,
+  ctx: Pick<ExecutionContext, "waitUntil">,
+  {
+    siteIdentityMode,
+    collectionGate,
+  }: { siteIdentityMode: SiteIdentityMode; collectionGate?: CollectionGate },
+) {
+  const response = collectRequestHandler(
+    request,
+    env,
+    request.cf as Record<string, string>,
+    siteIdentityMode,
+    collectionGate,
+  ).then((response) => {
+    response.headers.set("Access-Control-Allow-Origin", "*");
+    return response;
+  });
+  ctx.waitUntil(response.catch(() => {}));
+  return response;
+}
+
+/** Native tracker endpoint — own CORS/status behavior lives in collect.ts. */
+export function handleCollect(
+  c: Context<{ Bindings: Env; Variables: { siteIdentityMode: SiteIdentityMode } }>,
+  collectionGate?: CollectionGate,
+) {
+  return handleCollectRequest(c.req.raw, c.env, c.executionCtx, {
+    siteIdentityMode: c.get("siteIdentityMode"),
+    collectionGate,
+  });
 }
 
 /**

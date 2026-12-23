@@ -1,33 +1,77 @@
 import { useEffect, useState } from "react";
+import { z } from "zod/mini";
+import type { DashboardOptions } from "../config";
 
 export interface PublicConfig {
   googleEnabled: boolean;
   turnstileSiteKey: string;
   signupEnabled: boolean;
+  dashboard: DashboardOptions;
 }
 
+// Same-origin app paths only — a hosted config must never redirect the SPA
+// cross-origin or into a malformed route.
+const localPath = z.string().check(z.regex(/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$/));
+const dashboardSchema = z.object({
+  signInPath: localPath,
+  addSitePath: z.nullable(localPath),
+  siteCreationEnabled: z.boolean(),
+  siteDeletionEnabled: z.boolean(),
+  accountDeletionEnabled: z.boolean(),
+  apiKeysEnabled: z.boolean(),
+  siteIconsEnabled: z.boolean(),
+  // One bad link must not disable the rest of the dashboard flags.
+  accountLink: z.catch(
+    z.optional(
+      z.nullable(
+        z.object({
+          label: z.string().check(z.trim(), z.minLength(1), z.maxLength(32)),
+          path: localPath,
+        }),
+      ),
+    ),
+    null,
+  ),
+});
+
 /** "Feature off" safe path until the response arrives. */
-const DEFAULTS: PublicConfig = { googleEnabled: false, turnstileSiteKey: "", signupEnabled: false };
+const DEFAULTS: PublicConfig = {
+  googleEnabled: false,
+  turnstileSiteKey: "",
+  signupEnabled: false,
+  dashboard: {
+    signInPath: "/sign-in",
+    addSitePath: null,
+    siteCreationEnabled: false,
+    siteDeletionEnabled: false,
+    accountDeletionEnabled: false,
+    apiKeysEnabled: false,
+    siteIconsEnabled: false,
+  },
+};
 
 let resolved: PublicConfig | null = null;
 let pending: Promise<PublicConfig> | null = null;
 
 function load(): Promise<PublicConfig> {
   pending ??= fetch("/api/public-config")
-    .then((r) =>
-      r.ok
-        ? (r.json() as Promise<{
-            googleEnabled?: boolean;
-            turnstileSiteKey?: string;
-            signupEnabled?: boolean;
-          }>)
-        : null,
-    )
+    .then((r) => {
+      // A failed read is transient — never cache DEFAULTS as the answer.
+      if (!r.ok) throw new Error("Configuration unavailable");
+      return r.json() as Promise<{
+        googleEnabled?: boolean;
+        turnstileSiteKey?: string;
+        signupEnabled?: boolean;
+        dashboard?: unknown;
+      }>;
+    })
     .then((data) => {
       resolved = {
         googleEnabled: Boolean(data?.googleEnabled),
         turnstileSiteKey: data?.turnstileSiteKey ?? "",
         signupEnabled: data?.signupEnabled === undefined ? true : Boolean(data?.signupEnabled),
+        // Malformed or missing capability config disables every control.
+        dashboard: z.catch(dashboardSchema, DEFAULTS.dashboard).parse(data?.dashboard),
       };
       return resolved;
     })

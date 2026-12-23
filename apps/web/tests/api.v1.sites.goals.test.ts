@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { SELF, env } from "cloudflare:test";
+import { SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { migrate, seedSite, seedGoal, seedApiKey, seedUser } from "./helpers";
 import { MAX_GOALS_PER_SITE } from "../worker/goals/repository";
@@ -85,12 +85,9 @@ describe("Plausible Sites goals API", () => {
 
   test("rejects a goal beyond the per-site limit", async () => {
     await seedSite("capped.example", { ownerId });
-    const filler = Array.from({ length: MAX_GOALS_PER_SITE }, (_, i) =>
-      env.DB.prepare(
-        `INSERT INTO goals (id, site_id, name, type, value, custom_props) VALUES (?, ?, ?, 'event', ?, '{}')`,
-      ).bind(crypto.randomUUID(), "capped.example", `cap-${i}`, `cap-${i}`),
-    );
-    await env.DB.batch(filler);
+    for (let i = 0; i < MAX_GOALS_PER_SITE; i++) {
+      await seedGoal("capped.example", { name: `cap-${i}`, type: "event", value: `cap-${i}` });
+    }
 
     const response = await request("/api/v1/sites/goals", "PUT", {
       site_id: "capped.example",

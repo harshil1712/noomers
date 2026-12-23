@@ -7,6 +7,7 @@ import { ArrowSquareOut, Globe, WarningCircle } from "@phosphor-icons/react";
 import { useDocumentTitle } from "../../lib/use-document-title";
 import { useIsDark } from "../../lib/use-is-dark";
 import { dashboardApi, type StatsResponse } from "../../lib/dashboard-api";
+import { usePublicConfig } from "../../lib/public-config";
 import { DeltaBadge } from "../../components/dashboard/delta-badge";
 import { PageHeader } from "../../components/page-header";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
@@ -47,6 +48,7 @@ const SiteCard = memo(function SiteCard({
   );
   const [failed, setFailed] = useState(false);
   const [missingIcon, setMissingIcon] = useState(false);
+  const { dashboard } = usePublicConfig();
   const header = useRef<HTMLDivElement>(null);
   const [nearViewport, setNearViewport] = useState(false);
   useEffect(() => {
@@ -96,7 +98,7 @@ const SiteCard = memo(function SiteCard({
   return (
     <Surface as="article" className="relative flex min-w-0 flex-col gap-4 rounded-xl p-4">
       <div ref={header} className="flex items-center gap-2">
-        {missingIcon ? (
+        {missingIcon || !dashboard.siteIconsEnabled ? (
           <Globe size={16} aria-hidden="true" className="shrink-0 text-kumo-subtle" />
         ) : (
           <img
