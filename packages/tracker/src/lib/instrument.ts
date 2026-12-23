@@ -100,3 +100,43 @@ export function instrumentOutboundLinks(client: Client): () => void {
         document.removeEventListener("auxclick", onClick);
     };
 }
+
+export function instrumentClickEvents(client: Client): () => void {
+    const onClick = (event: MouseEvent) => {
+        const target = event.target as Element | null;
+        if (
+            event.type === "auxclick" &&
+            (event.button !== 1 || !target?.closest?.("a[href]"))
+        ) {
+            return;
+        }
+        const el = target?.closest?.("[data-noomers-event]");
+        if (!el || el.matches(":disabled")) {
+            return;
+        }
+        // Clicking a label's text fires a second click on its control; the
+        // control's own click is the one that counts.
+        const control = target?.closest?.<HTMLLabelElement>("label")?.control;
+        if (control && !control.contains(target) && el.contains(control)) {
+            return;
+        }
+        trackEvent(client, el.getAttribute("data-noomers-event") ?? "").catch(
+            (error: unknown) =>
+                console.warn(
+                    "[noomers]",
+                    error instanceof Error ? error.message : String(error),
+                ),
+        );
+    };
+
+    // Capture phase: runs before app handlers, so a client-side navigation
+    // can't change the page the event is credited to, and stopPropagation
+    // can't hide the click.
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("auxclick", onClick, true);
+
+    return () => {
+        document.removeEventListener("click", onClick, true);
+        document.removeEventListener("auxclick", onClick, true);
+    };
+}

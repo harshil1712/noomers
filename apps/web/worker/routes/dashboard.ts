@@ -14,6 +14,7 @@ import { SitesRepository } from "../sites/repository";
 import { GoalsRepository } from "../goals/repository";
 import { createDashboardSite, updateDashboardSite, deleteDashboardSite } from "./dashboard-sites";
 import { readJsonBody } from "../lib/json-body";
+import { MAX_SAVED_FUNNELS_PER_SITE, SavedFunnelsRepository } from "../saved-funnels/repository";
 import { listApiKeys, createApiKey, revokeApiKey } from "./dashboard-api-keys";
 
 const PAGE_SIZE = 10;
@@ -357,11 +358,14 @@ export async function propKeys(c: Ctx, request: Request) {
 }
 
 /** Steps starting with "/" are pages; anything else is an event name. */
-const funnelSteps = z
-  .array(z.string().trim().min(1).max(2048))
-  .min(2)
-  .max(8)
-  .refine((steps) => new Set(steps).size === steps.length);
+function stepList(maxLength: number) {
+  return z
+    .array(z.string().trim().min(1).max(maxLength, `Steps can be at most ${maxLength} characters.`))
+    .min(2)
+    .max(8)
+    .refine((steps) => new Set(steps).size === steps.length);
+}
+const funnelSteps = stepList(2048);
 
 /** GET /api/dashboard/funnel?steps=["/","signup"] */
 export async function funnel(c: Ctx, request: Request) {
@@ -387,6 +391,53 @@ export async function funnel(c: Ctx, request: Request) {
     steps.map((value) => ({ type: value.startsWith("/") ? "pageview" : "event", value })),
   );
   return Response.json({ steps: results.map((visitors, i) => ({ step: steps[i], visitors })) });
+}
+
+/** GET /api/dashboard/funnels?site= — saved funnels for the site. */
+export async function savedFunnelList(c: Ctx, request: Request) {
+  const { site } = paramsFromUrl(request.url);
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const funnels = await new SavedFunnelsRepository(c.env.DB).list(siteCtx.domain);
+  return Response.json({ funnels });
+}
+
+/** POST /api/dashboard/funnels — save/delete a named funnel. */
+const savedFunnelMutation = z.discriminatedUnion("intent", [
+  z
+    .object({
+      intent: z.literal("create"),
+      site: z.string().min(1),
+      name: z.string().trim().min(1).max(80, "Funnel names can be at most 80 characters."),
+      steps: stepList(256),
+    })
+    .strict(),
+  z
+    .object({
+      intent: z.literal("delete"),
+      site: z.string().min(1),
+      name: z.string().trim().min(1),
+    })
+    .strict(),
+]);
+
+export async function mutateSavedFunnel(c: Ctx, request: Request) {
+  const body = await readJsonBody(request, savedFunnelMutation);
+  if (body instanceof Response) return body;
+  const siteCtx = await resolveSiteContext(c, body.site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const repository = new SavedFunnelsRepository(c.env.DB);
+  if (body.intent === "create") {
+    const result = await repository.create(siteCtx.domain, body.name, body.steps);
+    if (result === "duplicate") return badRequest("You already have a funnel with that name.");
+    if (result === "limit") {
+      return badRequest(`A site can have at most ${MAX_SAVED_FUNNELS_PER_SITE} saved funnels.`);
+    }
+  } else {
+    const deleted = await repository.delete(siteCtx.domain, body.name);
+    if (!deleted) return Response.json({ error: "Funnel not found" }, { status: 404 });
+  }
+  return Response.json({ ok: true });
 }
 
 /** Card endpoints — URL segment → breakdown dimension/metric/transform. */
@@ -458,6 +509,8 @@ export const dashboardApi = new Hono<{
   .get("/api/dashboard/props", (c) => props(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/prop-keys", (c) => propKeys(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/funnel", (c) => funnel(c.get("ctx"), c.req.raw))
+  .get("/api/dashboard/funnels", (c) => savedFunnelList(c.get("ctx"), c.req.raw))
+  .post("/api/dashboard/funnels", (c) => mutateSavedFunnel(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/api-keys", (c) => listApiKeys(c.get("ctx")))
   .post("/api/dashboard/api-keys", (c) => createApiKey(c.get("ctx"), c.req.raw))
   .delete("/api/dashboard/api-keys/:id", (c) => revokeApiKey(c.get("ctx"), c.req.param("id")))

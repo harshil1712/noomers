@@ -73,6 +73,8 @@ async function serveApp(page: Page, signedIn: boolean) {
         });
       case "goals":
         return route.fulfill({ json: { goals: [] } });
+      case "funnels":
+        return route.fulfill({ json: { funnels: [] } });
       case "api-keys":
         return route.fulfill({ json: { api_keys: [] } });
       default:
@@ -478,4 +480,89 @@ test("quick navigation explains empty results and closes after choosing a page",
   await expect(search).toBeHidden();
   await page.keyboard.press("Control+k");
   await expect(search).toHaveValue("");
+});
+
+test("a funnel can be saved, reopened and deleted", async ({ page }) => {
+  await serveApp(page, true);
+
+  const saved: { name: string; steps: string[] }[] = [];
+  let failNextList = false;
+  await page.route(
+    (url) => url.pathname === "/api/dashboard/funnels",
+    (route) => {
+      const request = route.request();
+      if (request.method() === "GET") {
+        if (failNextList) {
+          failNextList = false;
+          return route.fulfill({ status: 500, json: { error: "boom" } });
+        }
+        return route.fulfill({ json: { funnels: saved } });
+      }
+      const body = request.postDataJSON() as {
+        intent: string;
+        name: string;
+        steps?: string[];
+      };
+      if (body.intent === "create") {
+        saved.push({ name: body.name, steps: body.steps! });
+      } else {
+        saved.splice(
+          saved.findIndex((funnel) => funnel.name === body.name),
+          1,
+        );
+      }
+      return route.fulfill({ json: { ok: true } });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === "/api/dashboard/funnel",
+    (route) => {
+      const steps = JSON.parse(
+        new URL(route.request().url()).searchParams.get("steps") ?? "[]",
+      ) as string[];
+      return route.fulfill({
+        json: { steps: steps.map((step, index) => ({ step, visitors: 100 - index * 20 })) },
+      });
+    },
+  );
+
+  await page.goto(
+    `/dashboard?site=example.org&tab=funnel&steps=${encodeURIComponent(JSON.stringify(["/", "signup"]))}`,
+  );
+  // Save the open funnel; its button appears in the row.
+  await page.getByLabel("Funnel name").fill("Signup funnel");
+  await page.getByRole("button", { name: "Save funnel" }).click();
+  const savedButton = page.getByRole("button", { name: "Signup funnel" });
+  await expect(savedButton).toBeVisible();
+  await expect(savedButton).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Funnel name")).toHaveCount(0);
+
+  // Open a different funnel, then return through the saved button.
+  await page.getByRole("button", { name: "Edit steps" }).click();
+  await page.getByRole("combobox", { name: "Step 2" }).fill("purchase");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Show funnel" }).click();
+  await expect(page.getByText("2. purchase")).toBeVisible();
+  await expect(savedButton).toHaveAttribute("aria-pressed", "false");
+  await savedButton.click();
+  await expect(page.getByText("2. signup")).toBeVisible();
+  await expect(savedButton).toHaveAttribute("aria-pressed", "true");
+
+  // Clicking the already-open funnel while editing still leaves edit mode.
+  await page.getByRole("button", { name: "Edit steps" }).click();
+  await savedButton.click();
+  await expect(page.getByRole("button", { name: "Show funnel" })).toHaveCount(0);
+  await expect(page.getByText("2. signup")).toBeVisible();
+
+  // Delete it, with the follow-up list load failing once: the steps stay on
+  // screen, no stale saved-funnel UI lingers, and Retry brings the save form.
+  failNextList = true;
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Delete funnel" }).click();
+  await expect(page.getByText("Couldn't load saved funnels.")).toBeVisible();
+  await expect(savedButton).toHaveCount(0);
+  await expect(page.getByText("2. signup")).toBeVisible();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Couldn't load saved funnels.")).toHaveCount(0);
+  await expect(page.getByLabel("Funnel name")).toBeVisible();
 });

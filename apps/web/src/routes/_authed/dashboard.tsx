@@ -351,11 +351,23 @@ function Dashboard() {
                   <TrackerSnippetBlock domain={site || "example.com"} />
                 </div>
                 <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
-                  To record an action such as a signup, call this from your site:
+                  To count clicks on a button or link, add this attribute to it:
                 </Text>
                 <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
-                  {'window.noomers?.track("signup")'}
+                  {'data-noomers-event="cta_click"'}
                 </pre>
+                <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
+                  To record a signup or purchase, call this from your site once it succeeds:
+                </Text>
+                <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
+                  {
+                    'window.noomers?.track("signup")\nwindow.noomers?.track("purchase", { revenue: { amount: "19.99", currency: "USD" } })'
+                  }
+                </pre>
+                <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
+                  Visits from localhost aren&apos;t counted. If nothing shows up in Realtime, add
+                  data-debug to the script tag and check your browser console.
+                </Text>
               </Dialog>
             </Dialog.Root>
           </div>
@@ -427,7 +439,7 @@ function Dashboard() {
         <RealtimeTab realtime={realtime} />
       ) : tab === "funnel" ? (
         <FunnelTab
-          key={`${site}:${(search.steps ?? []).join("\n")}`}
+          key={site}
           query={query}
           steps={search.steps ?? []}
           onSubmit={(steps) => setSearch({ steps })}
@@ -1241,7 +1253,7 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
             <div className="mt-3">
               <Empty
                 title="No recent events"
-                description='Send one with noomers.track("signup").'
+                description='Send one with window.noomers?.track("signup").'
               />
             </div>
           ) : (
@@ -1350,7 +1362,7 @@ function EmptyRows({ site, card }: { site: string; card: string }) {
     return (
       <Empty
         title="No custom events in this range"
-        description='Send one with noomers.track("signup") from your site.'
+        description='Send one with window.noomers?.track("signup") from your site.'
       />
     );
   }

@@ -1,5 +1,6 @@
 import { autoTrackPageviews } from "./track";
 import {
+    instrumentClickEvents,
     instrumentEngagementLifecycle,
     instrumentOutboundLinks,
 } from "./instrument";
@@ -18,6 +19,7 @@ export class Client {
     debug = false;
 
     _cleanupAutoTrackPageviews?: () => void;
+    _cleanupClickEvents?: () => void;
     _cleanupEngagementLifecycle?: () => void;
     _cleanupOutboundLinks?: () => void;
 
@@ -34,6 +36,7 @@ export class Client {
         }
 
         this._cleanupEngagementLifecycle = instrumentEngagementLifecycle(this);
+        this._cleanupClickEvents = instrumentClickEvents(this);
 
         if (opts.autoTrackOutboundLinks) {
             this._cleanupOutboundLinks = instrumentOutboundLinks(this);
@@ -61,6 +64,10 @@ export class Client {
         if (this._cleanupOutboundLinks) {
             this._cleanupOutboundLinks();
             this._cleanupOutboundLinks = undefined;
+        }
+        if (this._cleanupClickEvents) {
+            this._cleanupClickEvents();
+            this._cleanupClickEvents = undefined;
         }
         flushEngagement(this, true);
         clearEngagement(this);

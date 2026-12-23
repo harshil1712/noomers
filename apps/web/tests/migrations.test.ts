@@ -10,6 +10,7 @@ const TABLES = [
   "site_tombstones",
   "custom_properties",
   "api_keys",
+  "saved_funnels",
   "visitor_salts",
   "user",
   "session",

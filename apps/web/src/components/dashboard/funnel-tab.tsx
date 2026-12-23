@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { Button, Empty, Surface, Table, Text } from "@cloudflare/kumo";
+import { Button, Empty, Input, Surface, Table, Text } from "@cloudflare/kumo";
 import { X } from "@phosphor-icons/react";
-import { dashboardApi, type DashboardQuery } from "../../lib/dashboard-api";
+import { ConfirmDialog } from "../confirm-dialog";
+import { DashboardApiError, dashboardApi, type DashboardQuery } from "../../lib/dashboard-api";
+import { toast } from "../../lib/toast";
 import { PageOrEventInput, usePageEventSuggestions } from "./page-or-event-input";
 
 const MAX_STEPS = 8;
@@ -30,8 +32,61 @@ export function FunnelTab({
   steps: string[];
   onSubmit: (steps: string[]) => void;
 }) {
+  const [saved, setSaved] = useState<{ name: string; steps: string[] }[] | null>(null);
+  const [listError, setListError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    dashboardApi
+      .savedFunnels(query.site, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setSaved(data.funnels);
+        setListError(false);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setSaved(null);
+        setListError(true);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [query.site, attempt]);
+
+  return (
+    <FunnelInner
+      key={steps.join("\n")}
+      query={query}
+      steps={steps}
+      onSubmit={onSubmit}
+      saved={saved}
+      listError={listError}
+      reload={() => setAttempt((n) => n + 1)}
+    />
+  );
+}
+
+function FunnelInner({
+  query,
+  steps,
+  onSubmit,
+  saved,
+  listError,
+  reload,
+}: {
+  query: DashboardQuery;
+  steps: string[];
+  onSubmit: (steps: string[]) => void;
+  saved: { name: string; steps: string[] }[] | null;
+  listError: boolean;
+  reload: () => void;
+}) {
   const submitted = validSteps(steps);
   const [editing, setEditing] = useState(!submitted);
+  const currentKey = submitted ? submitted.join("\n") : undefined;
+  const savedMatch = saved?.find((funnel) => funnel.steps.join("\n") === currentKey);
+  const viewing = submitted && !editing;
 
   return (
     <Surface className="rounded-xl p-4">
@@ -39,12 +94,69 @@ export function FunnelTab({
         <Text variant="heading3" as="h2">
           Funnel
         </Text>
-        {submitted && (
-          <Button variant="secondary" size="sm" onClick={() => setEditing((value) => !value)}>
-            {editing ? "Cancel" : "Edit steps"}
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {viewing && savedMatch && (
+            <ConfirmDialog
+              title="Delete this funnel?"
+              description="Your events are kept, and you can save it again at any time."
+              confirmLabel="Delete funnel"
+              variant="destructive"
+              trigger={
+                <Button variant="secondary" size="sm">
+                  Delete
+                </Button>
+              }
+              onConfirm={async () => {
+                try {
+                  await dashboardApi.deleteFunnel(query.site, savedMatch.name);
+                  reload();
+                } catch {
+                  toast.error("Couldn't delete the funnel", "Try again.");
+                  return false;
+                }
+              }}
+            />
+          )}
+          {submitted && (
+            <Button variant="secondary" size="sm" onClick={() => setEditing((value) => !value)}>
+              {editing ? "Cancel" : "Edit steps"}
+            </Button>
+          )}
+        </div>
       </div>
+      {saved && saved.length > 0 && (
+        <div role="group" aria-label="Saved funnels" className="mt-3 flex flex-wrap gap-2">
+          {saved.map((funnel) => {
+            const active = funnel.steps.join("\n") === currentKey;
+            return (
+              <Button
+                key={funnel.name}
+                variant={active ? "primary" : "secondary"}
+                size="sm"
+                aria-pressed={active}
+                title={funnel.name}
+                className="max-w-48 overflow-hidden"
+                onClick={() => {
+                  onSubmit(funnel.steps);
+                  setEditing(false);
+                }}
+              >
+                <span className="block min-w-0 truncate">{funnel.name}</span>
+              </Button>
+            );
+          })}
+        </div>
+      )}
+      {listError && (
+        <div className="mt-3 flex items-center gap-2">
+          <Text variant="secondary" size="sm">
+            Couldn&apos;t load saved funnels.
+          </Text>
+          <Button variant="ghost" size="sm" onClick={reload}>
+            Retry
+          </Button>
+        </div>
+      )}
       {editing || !submitted ? (
         <FunnelBuilder
           query={query}
@@ -55,9 +167,60 @@ export function FunnelTab({
           }}
         />
       ) : (
-        <FunnelResults query={query} steps={submitted} />
+        <>
+          <FunnelResults query={query} steps={submitted} />
+          {saved && !savedMatch && (
+            <SaveFunnelForm site={query.site} steps={submitted} onSaved={reload} />
+          )}
+        </>
       )}
     </Surface>
+  );
+}
+
+function SaveFunnelForm({
+  site,
+  steps,
+  onSaved,
+}: {
+  site: string;
+  steps: string[];
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed || saving) return;
+    setSaving(true);
+    try {
+      await dashboardApi.saveFunnel(site, trimmed, steps);
+      onSaved();
+    } catch (error) {
+      setSaving(false);
+      toast.error(
+        "Couldn't save the funnel",
+        error instanceof DashboardApiError ? error.message : "Try again.",
+      );
+    }
+  };
+
+  return (
+    <form onSubmit={(event) => void submit(event)} className="mt-4 flex items-end gap-2">
+      <div className="w-56">
+        <Input
+          label="Funnel name"
+          maxLength={80}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </div>
+      <Button variant="secondary" type="submit" loading={saving} disabled={!name.trim()}>
+        Save funnel
+      </Button>
+    </form>
   );
 }
 

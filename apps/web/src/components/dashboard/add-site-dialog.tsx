@@ -137,7 +137,7 @@ export function AddSiteDialog({
           <>
             <Dialog.Description>
               Paste this into the {"<head>"} of every page on {added.domain}. Visits show up in
-              Realtime within seconds.
+              Realtime within seconds. Visits from localhost aren&apos;t counted.
             </Dialog.Description>
             <div className="mt-3">
               <TrackerSnippetBlock domain={added.domain} />
