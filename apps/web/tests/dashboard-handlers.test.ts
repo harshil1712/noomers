@@ -461,10 +461,39 @@ describe("dashboard handlers (ported loader tests)", () => {
     expect(body.goals.map((g) => g.name)).toContain("Visit /pricing");
   });
 
+  test("mutateGoal keeps the full value of a long page path", async () => {
+    await migrate();
+    const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;
+    await seedSite(domain, { ownerId: USER.id });
+    const c = await goalCtx();
+    const path = `/${"p".repeat(99)}`;
+    const res = await mutateGoal(
+      c,
+      postGoal({ site: domain, intent: "create", type: "pageview", value: path }),
+    );
+    expect(res.status).toBe(200);
+    const getGoalBreakdown = vi
+      .fn()
+      .mockResolvedValue({ visitors: 0, goals: [{ uniques: 0, total: 0 }], anyUniques: 0 });
+    const list = await goals(
+      {
+        env: c.env,
+        sessionAnalytics: () => ({ getGoalBreakdown }) as unknown as R2SQLAPI,
+        user: USER,
+      },
+      url(`goals?site=${domain}&interval=7d`),
+    );
+    const body = await list.json<{ goals: { value: string; name: string }[] }>();
+    expect(body.goals).toHaveLength(1);
+    expect(body.goals[0].value).toBe(path);
+    expect(body.goals[0].name.length).toBeLessThanOrEqual(80);
+  });
+
   test.each([
     ["invalid type", { intent: "create", type: "scroll", value: "x" }],
     ["blank value", { intent: "create", type: "event", value: "   " }],
     ["bad currency", { intent: "create", type: "event", value: "purchase", currency: "XXQ" }],
+    ["unknown key", { intent: "create", type: "event", value: "x", extra: "y" }],
   ])("mutateGoal rejects %s with 400", async (_name, fields) => {
     await migrate();
     const domain = `g${crypto.randomUUID().slice(0, 8)}.dev`;

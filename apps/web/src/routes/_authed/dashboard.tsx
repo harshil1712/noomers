@@ -238,11 +238,13 @@ function Dashboard() {
   const filters = useMemo(() => {
     const out: Record<string, string> = {};
     for (const key of FILTER_KEYS) {
+      // Funnel steps already choose pages and events; these filters would zero every step.
+      if (tab === "funnel" && (key === "path" || key === "name")) continue;
       const value = search[key];
       if (value) out[key] = value;
     }
     return out;
-  }, [search]);
+  }, [search, tab]);
 
   const setSearch = (patch: Partial<SearchParams>) => {
     void navigate({ search: (prev: SearchParams) => ({ ...prev, ...patch }) });
@@ -1189,7 +1191,7 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
                 {stats.topPages.slice(0, 5).map((page) => (
                   <Table.Row key={page.pathname}>
                     <Table.Cell>
-                      <span className="truncate">{page.pathname}</span>
+                      <span className="block truncate">{page.pathname}</span>
                     </Table.Cell>
                     <Table.Cell className="tabular-nums text-right">{page.views}</Table.Cell>
                   </Table.Row>
@@ -1212,7 +1214,7 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
                     <span className="mono-label">Referrer</span>
                   </Table.Head>
                   <Table.Head className="w-24 text-right">
-                    <span className="mono-label">Visitors</span>
+                    <span className="mono-label">Views</span>
                   </Table.Head>
                 </Table.Row>
               </Table.Header>
@@ -1220,9 +1222,9 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
                 {stats.topReferrers.slice(0, 5).map((r) => (
                   <Table.Row key={r.referrer}>
                     <Table.Cell>
-                      <span className="truncate">{r.referrer || "Direct"}</span>
+                      <span className="block truncate">{r.referrer || "Direct"}</span>
                     </Table.Cell>
-                    <Table.Cell className="tabular-nums text-right">{r.visitors}</Table.Cell>
+                    <Table.Cell className="tabular-nums text-right">{r.views}</Table.Cell>
                   </Table.Row>
                 ))}
               </Table.Body>
@@ -1253,7 +1255,7 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
                     <Table.Head>
                       <span className="mono-label">Page</span>
                     </Table.Head>
-                    <Table.Head className="w-24 text-right">
+                    <Table.Head className="w-28 whitespace-nowrap text-right">
                       <span className="mono-label">Time</span>
                     </Table.Head>
                   </Table.Row>
@@ -1262,12 +1264,12 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
                   {stats.recentEvents.map((event, index) => (
                     <Table.Row key={`${event.receivedAt}-${index}`}>
                       <Table.Cell>
-                        <span className="truncate">{event.name}</span>
+                        <span className="block truncate">{event.name}</span>
                       </Table.Cell>
                       <Table.Cell>
-                        <span className="truncate">{event.pathname}</span>
+                        <span className="block truncate">{event.pathname}</span>
                       </Table.Cell>
-                      <Table.Cell className="tabular-nums text-right">
+                      <Table.Cell className="whitespace-nowrap tabular-nums text-right">
                         {new Date(event.receivedAt).toLocaleTimeString()}
                       </Table.Cell>
                     </Table.Row>

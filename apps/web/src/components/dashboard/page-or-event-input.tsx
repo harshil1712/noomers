@@ -36,13 +36,11 @@ export function PageOrEventInput({
   value,
   onChange,
   suggestions,
-  error,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   suggestions: string[];
-  error?: string;
 }) {
   return (
     <Autocomplete
@@ -50,7 +48,6 @@ export function PageOrEventInput({
       value={value}
       onValueChange={(v) => onChange(String(v))}
       label={label}
-      error={error}
     >
       <Autocomplete.InputGroup placeholder="/pricing or signup" />
       <Autocomplete.Content>

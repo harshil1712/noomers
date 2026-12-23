@@ -471,6 +471,7 @@ describe("owner isolation", () => {
       `/api/dashboard/paths?site=${aliceSites[0]}&interval=7d`,
       `/api/dashboard/props?site=${aliceSites[0]}&interval=7d&event=Signup&key=author`,
       `/api/dashboard/prop-keys?site=${aliceSites[0]}&interval=7d&event=Signup`,
+      `/api/dashboard/funnel?site=${aliceSites[0]}&interval=7d&steps=${encodeURIComponent(JSON.stringify(["/", "signup"]))}`,
       `/api/dashboard/goals?site=${aliceSites[0]}&interval=7d`,
     ];
     for (const surface of surfaces) {

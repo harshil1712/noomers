@@ -171,8 +171,9 @@ function deduplicatedEventsCte(
   columns: readonly string[],
   filters: SearchFilters | R2StatsFilter[],
 ): string {
+  const filterFields = normalizeFilters(filters).map(({ field }) => field);
   const sourceColumns = new Set(
-    normalizeFilters(filters).flatMap(({ field }) =>
+    filterFields.flatMap((field) =>
       VISIT_SOURCE_FIELDS.has(field) ? [FILTER_COLUMNS[field]!] : [],
     ),
   );
@@ -182,7 +183,10 @@ function deduplicatedEventsCte(
   const end = sqlString(endDate.toISOString());
   const coreColumns = ["event_id", "received_at", "visitor_id", "event_type"];
   const selectColumns = [...coreColumns];
-  for (const column of columns) {
+  for (const column of [
+    ...columns,
+    ...filterFields.flatMap((field) => FILTER_COLUMNS[field] ?? []),
+  ]) {
     if (!selectColumns.includes(column)) {
       selectColumns.push(column);
     }
@@ -243,7 +247,7 @@ function deduplicatedEventsCte(
                 sourceColumns.has(column)
                   ? `CASE WHEN visitor_id = '' THEN ${column} ELSE FIRST_VALUE(${column}) OVER (
                 PARTITION BY visitor_id, visit_number
-                ORDER BY CASE WHEN event_type = 'pageview' THEN 0 ELSE 1 END, received_at, event_id
+                ORDER BY CASE WHEN event_type = 'pageview' THEN 0 WHEN event_type = 'engagement' THEN 2 ELSE 1 END, received_at, event_id
             ) END AS ${column}`
                   : column,
               )
@@ -663,13 +667,7 @@ export class R2SQLAPI {
               siteId,
               startDate,
               endDate,
-              [
-                "pathname",
-                "hostname",
-                "event_name",
-                ...(eventDimension ? [eventDimension] : []),
-                ...FILTER_COLUMN_LIST,
-              ],
+              ["pathname", "hostname", "event_name", ...(eventDimension ? [eventDimension] : [])],
               filters,
             )},
             events AS (
@@ -840,7 +838,6 @@ export class R2SQLAPI {
           "event_name",
           ...(usesProps ? ["event_properties"] : []),
           ...(usesRevenue ? ["revenue_amount", "revenue_currency"] : []),
-          ...FILTER_COLUMN_LIST,
         ],
         filters,
       )}
@@ -889,7 +886,7 @@ export class R2SQLAPI {
         siteId,
         startDate,
         endDate,
-        ["event_properties", ...FILTER_COLUMN_LIST],
+        ["event_properties"],
         filters,
       )}
             SELECT event_properties
@@ -911,8 +908,8 @@ export class R2SQLAPI {
   /**
    * Ordered funnel. Visitor IDs rotate daily and are hostname-scoped, so every
    * step must happen on the same UTC day and hostname. Filters pick who enters:
-   * a visitor counts from their first event matching the filters, because later
-   * steps usually happen on other pages.
+   * they apply to the first step only, so someone who enters from a campaign
+   * still counts when they come back directly later that day to finish.
    */
   async getFunnel(
     siteId: string,
@@ -925,20 +922,20 @@ export class R2SQLAPI {
     // One pageview can match two page steps ("/docs/*" then "/docs/api"), so
     // consecutive page steps need a later pageview. An event can share its page's instant.
     const after = (i: number) =>
-      steps[i - 1].type === "pageview" && steps[i - 2]?.type === "pageview" ? ">" : ">=";
-    const reached = [filtersToPredicate(filters), ...steps.map(eventPredicate)].map(
-      (predicate, i) => `
+      steps[i].type === "pageview" && steps[i - 1].type === "pageview" ? ">" : ">=";
+    const reached = steps.map(
+      (step, i) => `
             reached_${i} AS (
-                SELECT *, MIN(CASE WHEN ${predicate}${i > 0 ? ` AND event_ts ${after(i)} ts_${i - 1}` : ""}
+                SELECT *, MIN(CASE WHEN ${eventPredicate(step)} AND ${i > 0 ? `event_ts ${after(i)} ts_${i - 1}` : filtersToPredicate(filters)}
                     THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_${i}
                 FROM ${i > 0 ? `reached_${i - 1}` : "events"}
             )`,
     );
     const stepColumns = steps.map(
-      (_, i) => `COUNT(DISTINCT CASE WHEN ts_${i + 1} IS NOT NULL THEN visitor_id END) AS v_${i}`,
+      (_, i) => `COUNT(DISTINCT CASE WHEN ts_${i} IS NOT NULL THEN visitor_id END) AS v_${i}`,
     );
     const [row = {}] = await this.query<Record<string, string | number | null>>(
-      `WITH ${deduplicatedEventsCte(this.tables, siteId, startDate, endDate, FILTER_COLUMN_LIST, filters)},
+      `WITH ${deduplicatedEventsCte(this.tables, siteId, startDate, endDate, ["pathname", "event_name"], filters)},
             events AS (
                 SELECT *, TRY_CAST(received_at AS TIMESTAMP) AS event_ts
                 FROM deduplicated_events
@@ -948,7 +945,7 @@ export class R2SQLAPI {
                     AND received_at >= ${start}
             ),${reached.join(",")}
             SELECT ${stepColumns.join(",\n                ")}
-            FROM reached_${steps.length}`,
+            FROM reached_${steps.length - 1}`,
       endDate.getTime(),
     );
     return steps.map((_, i) => Number(row[`v_${i}`] || 0));

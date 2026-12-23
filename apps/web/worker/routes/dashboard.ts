@@ -262,18 +262,22 @@ export async function goals(c: Ctx, request: Request) {
 
 /** POST /api/dashboard/goals — create/delete a goal. */
 const goalMutation = z.discriminatedUnion("intent", [
-  z.object({
-    intent: z.literal("create"),
-    site: z.string().min(1),
-    type: z.enum(["event", "pageview"]),
-    value: z.string().min(1),
-    currency: z.string().optional(),
-  }),
-  z.object({
-    intent: z.literal("delete"),
-    site: z.string().min(1),
-    id: z.string().min(1),
-  }),
+  z
+    .object({
+      intent: z.literal("create"),
+      site: z.string().min(1),
+      type: z.enum(["event", "pageview"]),
+      value: z.string().min(1),
+      currency: z.string().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      intent: z.literal("delete"),
+      site: z.string().min(1),
+      id: z.string().min(1),
+    })
+    .strict(),
 ]);
 
 function badRequest(message: string) {
@@ -288,7 +292,7 @@ export async function mutateGoal(c: Ctx, request: Request) {
   const repository = new GoalsRepository(c.env.DB, c.user.id);
   if (body.intent === "create") {
     const value = body.value.trim();
-    const name = body.type === "event" ? value : `Visit ${value}`;
+    const name = body.type === "event" ? value : `Visit ${value}`.slice(0, 80);
     const existing = await repository.list(siteCtx.domain);
     if (
       existing.some(

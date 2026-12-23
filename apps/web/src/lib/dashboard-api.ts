@@ -31,8 +31,8 @@ export interface RealtimeStats {
   pageviews30m: number;
   pageviewsPerMinute: number[];
   topPages: { pathname: string; views: number }[];
-  topReferrers: { referrer: string; visitors: number }[];
-  topCountries: { country: string; visitors: number }[];
+  topReferrers: { referrer: string; views: number }[];
+  topCountries: { country: string; views: number }[];
   recentEvents: { name: string; pathname: string; receivedAt: number }[];
 }
 

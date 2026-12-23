@@ -62,6 +62,8 @@ describe("tracker.js loader", () => {
 
         expect(typeof window.noomers?.track).toBe("function");
         window.noomers!.track("signup", { props: { plan: "pro" } });
+        // track is queued behind the initial pageview until the drain timer runs
+        await new Promise((resolve) => setTimeout(resolve, 20));
 
         const calls = eventCalls();
         expect(calls).toHaveLength(1);
@@ -70,26 +72,56 @@ describe("tracker.js loader", () => {
         expect(String(calls[0][1]?.body)).toContain("ep=%7B%22plan%22%3A%22pro%22%7D");
     });
 
-    test("drains queued stub calls in order after loading", async () => {
-        window.noomers = {
-            q: [
-                ["first", undefined] as unknown as ArrayLike<unknown>,
-                ["second", { props: { n: 2 } }] as unknown as ArrayLike<unknown>,
-            ],
-            track() {},
+    function installStub() {
+        const q: ArrayLike<unknown>[] = [];
+        const stub = {
+            q,
+            track() {
+                q.push(arguments);
+            },
         };
+        window.noomers = stub;
+        return stub;
+    }
+
+    test("drains queued stub calls in order after loading", async () => {
+        const stub = installStub();
+        window.noomers?.track("first");
+        window.noomers?.track("second", { props: { n: 2 } });
         script = installScript({ "data-report-localhost": "" });
         noomersModule = await loadTracker();
 
         await new Promise((resolve) => setTimeout(resolve, 20));
 
-        // the automatic pageview goes out ahead of the drained events
+        // exactly the automatic pageview plus the two drained events
+        expect(fetchCalls).toHaveLength(3);
         expect(fetchCalls[0][1]?.method).not.toBe("POST");
         const names = eventCalls().map(([, init]) =>
             new URLSearchParams(String(init?.body)).get("en"),
         );
         expect(names).toEqual(["first", "second"]);
-        expect(window.noomers?.track).not.toBeUndefined();
+        expect(window.noomers?.track).not.toBe(stub.track);
+    });
+
+    test("a live track call right after load stays behind the pageview and the queue", async () => {
+        installStub();
+        window.noomers?.track("queued");
+        script = installScript({ "data-report-localhost": "" });
+        noomersModule = await loadTracker();
+
+        // synchronous, before any timer has run
+        window.noomers?.track("sync");
+
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(fetchCalls).toHaveLength(3);
+        const ordered = fetchCalls.map(([url, init]) => {
+            if (init?.method === "POST") {
+                return new URLSearchParams(String(init.body)).get("en");
+            }
+            return new URL(String(url)).searchParams.get("en") ?? "pageview";
+        });
+        expect(ordered).toEqual(["pageview", "queued", "sync"]);
     });
 
     test("invalid event names warn instead of throwing", async () => {

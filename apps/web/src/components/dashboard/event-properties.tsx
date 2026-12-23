@@ -110,6 +110,7 @@ function PropertyValues({
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
+  useEffect(() => setPage(1), [event, query.site, query.interval, query.filters]);
   useEffect(() => {
     const controller = new AbortController();
     setError(false);

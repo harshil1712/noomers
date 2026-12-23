@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { makeRequest, sendLifecycleRequest } from "../request";
 
@@ -185,6 +185,11 @@ describe("makeRequest debug logging", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         info = vi.spyOn(console, "info").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
     });
 
     async function flush() {

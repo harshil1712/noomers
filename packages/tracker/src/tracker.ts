@@ -21,16 +21,26 @@ function warn(error: unknown) {
     );
 }
 
+// While set, track() queues instead of sending, so live calls stay behind the
+// initial pageview and the stub's queued calls. Cleared when the queue drains.
+let pending: ArrayLike<unknown>[] | undefined;
+
 function track(name: string, opts?: TrackEventOpts): void {
+    if (pending) {
+        pending.push([name, opts]);
+        return;
+    }
     noomers.trackEvent(name, opts).catch(warn);
 }
 
 function exposeGlobal() {
-    const queued = Array.isArray(window.noomers?.q) ? window.noomers.q : [];
+    pending = Array.isArray(window.noomers?.q) ? [...window.noomers.q] : [];
     window.noomers = { track };
     // autoTrackPageviews fires from a setTimeout(0) in the Client constructor;
     // draining in a later timeout keeps the pageview ahead of queued events.
     setTimeout(() => {
+        const queued = pending ?? [];
+        pending = undefined;
         for (const args of queued) {
             track(args[0] as string, args[1] as TrackEventOpts | undefined);
         }

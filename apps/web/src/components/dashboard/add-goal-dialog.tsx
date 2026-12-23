@@ -3,6 +3,7 @@ import { Button, Dialog, Input, Text } from "@cloudflare/kumo";
 import { X } from "@phosphor-icons/react";
 import { dashboardApi, type DashboardQuery } from "../../lib/dashboard-api";
 import { toast } from "../../lib/toast";
+import { FormError } from "../form-error";
 import { PageOrEventInput, usePageEventSuggestions } from "./page-or-event-input";
 
 export function AddGoalDialog({ query, onAdded }: { query: DashboardQuery; onAdded: () => void }) {
@@ -36,6 +37,7 @@ function AddGoalForm({ query, onDone }: { query: DashboardQuery; onDone: () => v
   const [value, setValue] = useState("");
   const [currency, setCurrency] = useState("");
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState(false);
 
   const trimmed = value.trim();
@@ -55,6 +57,7 @@ function AddGoalForm({ query, onDone }: { query: DashboardQuery; onDone: () => v
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't add the goal.");
+      setAttempt((n) => n + 1);
     } finally {
       setPending(false);
     }
@@ -91,7 +94,6 @@ function AddGoalForm({ query, onDone }: { query: DashboardQuery; onDone: () => v
               setError("");
             }}
             suggestions={suggestions}
-            error={error || undefined}
           />
           <Text variant="secondary" size="sm" DANGEROUS_className="mt-1 block">
             Pages start with /, anything else is an event name. End a page with * to match
@@ -105,12 +107,16 @@ function AddGoalForm({ query, onDone }: { query: DashboardQuery; onDone: () => v
             description="Adds up revenue from events sent in this currency."
             maxLength={3}
             value={currency}
-            onChange={(e) => setCurrency(e.target.value)}
+            onChange={(e) => {
+              setCurrency(e.target.value);
+              setError("");
+            }}
             autoCapitalize="characters"
             autoCorrect="off"
             spellCheck={false}
           />
         )}
+        <FormError message={error} attempt={attempt} />
         <div className="flex justify-end">
           <Button variant="primary" type="submit" loading={pending} disabled={!trimmed}>
             Add goal

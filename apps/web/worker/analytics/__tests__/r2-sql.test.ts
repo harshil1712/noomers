@@ -246,7 +246,7 @@ describe("R2SQLAPI", () => {
     );
     const query = queryOf().replace(/\s+/g, " ");
     expect(query).toContain(
-      "FIRST_VALUE(utm_campaign) OVER ( PARTITION BY visitor_id, visit_number ORDER BY CASE WHEN event_type = 'pageview' THEN 0 ELSE 1 END, received_at, event_id ) END AS utm_campaign",
+      "FIRST_VALUE(utm_campaign) OVER ( PARTITION BY visitor_id, visit_number ORDER BY CASE WHEN event_type = 'pageview' THEN 0 WHEN event_type = 'engagement' THEN 2 ELSE 1 END, received_at, event_id ) END AS utm_campaign",
     );
     expect(query.match(/FIRST_VALUE/g)).toHaveLength(1);
     // Visits already in progress keep their landing page, but only the range is counted.
@@ -273,8 +273,15 @@ describe("R2SQLAPI", () => {
       { event_properties: '{"billing":"annual","plan":"free"}' },
     ]);
     await expect(
-      api.getEventPropertyKeys("example.com", new Date(0), new Date(1), { name: "it's" }),
+      api.getEventPropertyKeys(
+        "example.com",
+        new Date("2026-08-01T10:00:00.000Z"),
+        new Date("2026-08-02T00:00:00.000Z"),
+        { name: "it's", utmSource: "newsletter" },
+      ),
     ).resolves.toEqual(["billing", "plan", "seats"]);
+    expect(queryOf()).toContain("received_at >= '2026-08-01T00:00:00.000Z'");
+    expect(queryOf()).toContain("received_at >= '2026-08-01T10:00:00.000Z'");
     expect(queryOf()).toContain("event_name = 'it''s'");
     expect(queryOf()).toContain("LIMIT 1000");
   });
@@ -780,7 +787,7 @@ describe("getFunnel", () => {
     const { api, queryOf } = createR2SqlApi([{ v_0: "10", v_1: 3 }]);
     const result = await api.getFunnel(
       "example.com",
-      new Date("2026-08-01T00:00:00.000Z"),
+      new Date("2026-08-01T10:00:00.000Z"),
       new Date("2026-08-02T00:00:00.000Z"),
       { utmSource: "newsletter" },
       [
@@ -790,15 +797,17 @@ describe("getFunnel", () => {
     );
     expect(result).toEqual([10, 3]);
     const query = queryOf().replace(/\s+/g, " ");
+    // The filter applies to the event that enters the funnel, not to later steps.
     expect(query).toContain(
-      "MIN(CASE WHEN utm_source = 'newsletter' THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_0 FROM events",
+      "MIN(CASE WHEN event_type = 'pageview' AND pathname = '/' AND utm_source = 'newsletter' THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_0 FROM events",
     );
     expect(query).toContain(
-      "MIN(CASE WHEN event_type = 'pageview' AND pathname = '/' AND event_ts >= ts_0 THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_1 FROM reached_0",
+      "event_name = 'it''s' AND event_ts >= ts_0 THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_1 FROM reached_0",
     );
-    expect(query).toContain(
-      "event_name = 'it''s' AND event_ts >= ts_1 THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_2 FROM reached_1",
-    );
+    expect(query.match(/utm_source = 'newsletter'/g)).toHaveLength(1);
+    // Earlier events only identify the visit's source; the funnel starts at the range.
+    expect(query).toContain("received_at >= '2026-08-01T00:00:00.000Z'");
+    expect(query).toContain("received_at >= '2026-08-01T10:00:00.000Z' ),");
     expect(query).toContain("AND visitor_id <> '' AND event_type <> 'engagement'");
     expect(query).toContain("duplicate_rank = 1");
   });
@@ -811,9 +820,9 @@ describe("getFunnel", () => {
       { type: "event", value: "signup" },
     ]);
     const query = queryOf().replace(/\s+/g, " ");
-    expect(query).toContain("strpos(pathname, '/docs/') = 1 AND event_ts >= ts_0");
-    expect(query).toContain("pathname = '/docs/api' AND event_ts > ts_1");
-    expect(query).toContain("event_name = 'signup' AND event_ts >= ts_2");
+    expect(query).toContain("strpos(pathname, '/docs/') = 1 AND TRUE");
+    expect(query).toContain("pathname = '/docs/api' AND event_ts > ts_0");
+    expect(query).toContain("event_name = 'signup' AND event_ts >= ts_1");
   });
 
   test("returns zeros when no rows match", async () => {
