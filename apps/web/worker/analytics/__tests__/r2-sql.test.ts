@@ -219,6 +219,22 @@ describe("R2SQLAPI", () => {
     expect(query).toContain("event_type <> 'engagement'");
   });
 
+  test("selects every filterable column so basic metrics can be filtered", async () => {
+    const { api, queryOf } = createR2SqlApi([]);
+    await api.getBasicMetrics(
+      "example.com",
+      new Date("2026-08-01T00:00:00.000Z"),
+      new Date("2026-08-02T00:00:00.000Z"),
+      { country: "US", utmSource: "newsletter" },
+      "event:name",
+    );
+    const query = queryOf();
+    const cte = query.slice(0, query.indexOf("events AS (\n                SELECT"));
+    expect(cte).toContain("country");
+    expect(cte).toContain("utm_source");
+    expect(query).toContain("country = 'US' AND utm_source = 'newsletter'");
+  });
+
   test("renders Stats API filter operators", async () => {
     const { api, queryOf } = createR2SqlApi([]);
 
@@ -715,6 +731,51 @@ describe("entry/exit page dimensions", () => {
   });
 });
 
+describe("getFunnel", () => {
+  test("chains ordered steps per visitor and maps counts", async () => {
+    const { api, queryOf } = createR2SqlApi([{ v_0: "10", e_0: "14", v_1: 3, e_1: 5 }]);
+    const result = await api.getFunnel(
+      "example.com",
+      new Date("2026-08-01T00:00:00.000Z"),
+      new Date("2026-08-02T00:00:00.000Z"),
+      { utmSource: "newsletter" },
+      [
+        { type: "pageview", value: "/" },
+        { type: "event", value: "it's" },
+      ],
+    );
+    expect(result).toEqual([
+      { visitors: 10, events: 14 },
+      { visitors: 3, events: 5 },
+    ]);
+    const query = queryOf().replace(/\s+/g, " ");
+    expect(query).toContain(
+      "MIN(CASE WHEN utm_source = 'newsletter' THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_0 FROM events",
+    );
+    expect(query).toContain(
+      "MIN(CASE WHEN event_type = 'pageview' AND pathname = '/' AND event_ts >= ts_0 THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_1 FROM reached_0",
+    );
+    expect(query).toContain(
+      "event_name = 'it''s' AND event_ts >= ts_1 THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_2 FROM reached_1",
+    );
+    expect(query).toContain("AND visitor_id <> '' AND event_type <> 'engagement'");
+    expect(query).toContain("duplicate_rank = 1");
+  });
+
+  test("returns zeros when no rows match", async () => {
+    const { api } = createR2SqlApi([]);
+    await expect(
+      api.getFunnel("example.com", new Date(0), new Date(1), {}, [
+        { type: "pageview", value: "/" },
+        { type: "event", value: "signup" },
+      ]),
+    ).resolves.toEqual([
+      { visitors: 0, events: 0 },
+      { visitors: 0, events: 0 },
+    ]);
+  });
+});
+
 describe("getGoalBreakdown", () => {
   const captured = async (
     goals: Array<{
@@ -773,7 +834,7 @@ describe("getGoalBreakdown", () => {
     const { query } = await captured([
       { type: "event", value: "plan", customProps: { tier: "pro's" } },
     ]);
-    expect(query).toContain("json_get_str(event_properties, 'tier') = 'pro''s'");
+    expect(query).toContain("json_as_text(event_properties, 'tier') = 'pro''s'");
   });
 
   test("bad prop key throws", async () => {
@@ -959,6 +1020,10 @@ describe("Basin SQL tenant-filter invariants", () => {
     });
     await api.getGoalBreakdown(HOSTILE_SITE, start, end, {}, [
       { type: "event", value: "signup", customProps: {} },
+    ]);
+    await api.getFunnel(HOSTILE_SITE, start, end, {}, [
+      { type: "pageview", value: "/" },
+      { type: "event", value: "signup" },
     ]);
     await api.getSessionBreakdown(HOSTILE_SITE, start, end, {}, "event:page");
     await api.getSessionBreakdown(HOSTILE_SITE, start, end, {}, "event:page", undefined, {

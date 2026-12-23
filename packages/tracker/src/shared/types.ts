@@ -46,6 +46,7 @@ export type BaseClientConfig = {
     siteId: string;
     reporterUrl: string;
     reportOnLocalhost?: boolean;
+    debug?: boolean;
 };
 
 export type CacheResponse = {

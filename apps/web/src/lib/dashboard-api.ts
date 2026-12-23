@@ -33,6 +33,7 @@ export interface RealtimeStats {
   topPages: { pathname: string; views: number }[];
   topReferrers: { referrer: string; visitors: number }[];
   topCountries: { country: string; visitors: number }[];
+  recentEvents: { name: string; pathname: string; receivedAt: number }[];
 }
 
 export interface Goal {
@@ -147,6 +148,12 @@ export const dashboardApi = {
     get<BreakdownResponse>(`${DASH}/props`, params(q, { event, key })),
   breakdown: (card: BreakdownCard, q: DashboardQuery, signal?: AbortSignal) =>
     get<BreakdownResponse>(`${DASH}/${card}`, params(q), signal),
+  funnel: (q: DashboardQuery, steps: string[], signal?: AbortSignal) =>
+    get<{ steps: { step: string; visitors: number; events: number }[] }>(
+      `${DASH}/funnel`,
+      params(q, { steps: JSON.stringify(steps) }),
+      signal,
+    ),
   apiKeys: () => get<{ api_keys: ApiKey[] }>(`${DASH}/api-keys`, {}),
   createApiKey: (name: string, scope: ApiKey["scope"]) =>
     post<ApiKey & { key: string }>(`${DASH}/api-keys`, { name, scope }),

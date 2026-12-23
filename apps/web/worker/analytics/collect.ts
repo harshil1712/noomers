@@ -312,7 +312,11 @@ async function getDailyVisitorId(
   const ip = suppliedIp || request.headers.get("cf-connecting-ip");
   if (!ip || !salt) return "";
 
-  const input = new TextEncoder().encode(`${salt}:${day}:${siteId}:${hostname}:${ip}:${userAgent}`);
+  // A leading www. is stripped so www.example.com and example.com are one
+  // visitor; the stored hostname is unaffected. Other subdomains stay distinct.
+  const input = new TextEncoder().encode(
+    `${salt}:${day}:${siteId}:${hostname.replace(/^www\./, "")}:${ip}:${userAgent}`,
+  );
   const digest = await crypto.subtle.digest("SHA-256", input);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -468,7 +472,7 @@ function trackingPixelResponse({
   dropped,
   nextLastModifiedDate,
 }: {
-  dropped?: boolean;
+  dropped?: string;
   nextLastModifiedDate?: Date;
 } = {}): Response {
   const headers: HeadersInit = {
@@ -481,7 +485,8 @@ function trackingPixelResponse({
   };
 
   if (dropped) {
-    headers["x-noomers-dropped"] = "1";
+    headers["x-noomers-dropped"] = dropped;
+    headers["Access-Control-Expose-Headers"] = "x-noomers-dropped";
   }
 
   if (nextLastModifiedDate) {
@@ -698,15 +703,19 @@ export async function collectRequestHandler(
   const storageSiteId = collectionStatus.siteKey;
 
   if (shouldDropBot(request)) {
-    return trackingPixelResponse({ dropped: true });
+    return trackingPixelResponse({ dropped: "bot" });
   }
 
-  if (!trusted && (isDatacenterAsn(extra.asn) || lacksChromeClientHints(request))) {
-    return trackingPixelResponse({ dropped: true });
+  if (!trusted && isDatacenterAsn(extra.asn)) {
+    return trackingPixelResponse({ dropped: "datacenter" });
+  }
+
+  if (!trusted && lacksChromeClientHints(request)) {
+    return trackingPixelResponse({ dropped: "client_hints" });
   }
 
   if (!trusted && shouldDropForeignHost(request, params.h ?? "", siteId)) {
-    return trackingPixelResponse({ dropped: true });
+    return trackingPixelResponse({ dropped: "foreign_host" });
   }
 
   const event = parseEvent(params);

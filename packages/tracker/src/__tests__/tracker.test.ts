@@ -16,6 +16,7 @@ describe("resolveTrackerConfig", () => {
       reportOnLocalhost: false,
       reporterUrl: "https://app.noomers.com/collect",
       outboundLinks: true,
+      debug: false,
     });
   });
 
@@ -38,6 +39,16 @@ describe("resolveTrackerConfig", () => {
       "data-report-localhost": "",
     });
     expect(resolveTrackerConfig(el)?.reportOnLocalhost).toBe(true);
+  });
+
+  it("honours data-debug with the same truthiness rule as data-report-localhost", () => {
+    const on = scriptEl("https://x/tracker.js", { "data-site-id": "example.com", "data-debug": "" });
+    expect(resolveTrackerConfig(on)?.debug).toBe(true);
+    const off = scriptEl("https://x/tracker.js", {
+      "data-site-id": "example.com",
+      "data-debug": "false",
+    });
+    expect(resolveTrackerConfig(off)?.debug).toBe(false);
   });
 
   it("returns null without a site id", () => {

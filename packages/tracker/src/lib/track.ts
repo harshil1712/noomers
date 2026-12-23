@@ -39,15 +39,25 @@ function isIgnoredByStorage(): boolean {
     }
 }
 
-function shouldSkip(client: Client): boolean {
-    if (
-        !client.reportOnLocalhost &&
-        (isLocalhostAddress(window.location.hostname) ||
-            navigator.webdriver === true)
-    ) {
-        return true;
+function skipReason(client: Client): string | undefined {
+    if (!client.reportOnLocalhost) {
+        if (isLocalhostAddress(window.location.hostname)) {
+            return "localhost";
+        }
+        if (navigator.webdriver === true) {
+            return "automated browser";
+        }
     }
-    return isIgnoredByStorage();
+    if (isIgnoredByStorage()) {
+        return "noomers_ignore";
+    }
+    return undefined;
+}
+
+function debugInfo(client: Client, message: string) {
+    if (client.debug) {
+        console.info(`[noomers] ${message}`);
+    }
 }
 
 function getCanonicalUrl() {
@@ -101,7 +111,9 @@ export async function trackPageview(
     const canonical = getCanonicalUrl();
     const location = canonical ?? window.location;
 
-    if (shouldSkip(client)) {
+    const skipped = skipReason(client);
+    if (skipped) {
+        debugInfo(client, `pageview skipped: ${skipped}`);
         return;
     }
 
@@ -135,7 +147,7 @@ export async function trackPageview(
             utmParams,
             ht,
         );
-        makeRequest(client.reporterUrl, requestParams);
+        makeRequest(client.reporterUrl, requestParams, ...(client.debug ? (["pageview"] as [string]) : []));
     };
 
     // If the page unloads while /cache is pending, flushPendingPageview sends
@@ -178,7 +190,9 @@ export async function trackEvent(
         throw new Error("Event name must be between 1 and 64 characters.");
     }
 
-    if (shouldSkip(client)) {
+    const skipped = skipReason(client);
+    if (skipped) {
+        debugInfo(client, `${eventName} skipped: ${skipped}`);
         return;
     }
 
@@ -204,5 +218,8 @@ export async function trackEvent(
         },
     );
 
-    makeRequest(client.reporterUrl, requestParams);
+    // Events must not overtake their own pageview: trackPageview holds its
+    // send until /cache resolves, so flush it first (with the "1" fallback).
+    flushPendingPageview();
+    makeRequest(client.reporterUrl, requestParams, ...(client.debug ? ([eventName] as [string]) : []));
 }

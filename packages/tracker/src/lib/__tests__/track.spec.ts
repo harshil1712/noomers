@@ -943,3 +943,150 @@ describe("pending pageview on unload", () => {
         void p2;
     });
 });
+
+describe("debug skip logging", () => {
+    const makeRequestMock = vi.fn();
+
+    beforeEach(() => {
+        vi.spyOn(requestModule, "makeRequest").mockImplementation(
+            makeRequestMock,
+        );
+        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(() => {
+            return Promise.resolve({ ht: 1 });
+        });
+        makeRequestMock.mockReset();
+        Object.defineProperty(document, "visibilityState", {
+            writable: true,
+            configurable: true,
+            value: "visible",
+        });
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        localStorage.removeItem("noomers_ignore");
+    });
+
+    function debugClient(debug: boolean) {
+        return new Client({
+            siteId: "test-site",
+            reporterUrl: "https://example.com/collect",
+            autoTrackPageviews: false,
+            debug,
+        });
+    }
+
+    test("logs skipped pageview with the localhost reason when debug is on", async () => {
+        Object.defineProperty(window, "location", {
+            writable: true,
+            value: {
+                pathname: "/test-path",
+                search: "",
+                host: "localhost:3000",
+                hostname: "localhost",
+            },
+        });
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+        await trackPageview(debugClient(true));
+
+        expect(info).toHaveBeenCalledWith("[noomers] pageview skipped: localhost");
+        expect(makeRequestMock).not.toHaveBeenCalled();
+    });
+
+    test("logs skipped event with the noomers_ignore reason when debug is on", async () => {
+        Object.defineProperty(window, "location", {
+            writable: true,
+            value: {
+                pathname: "/test-path",
+                search: "",
+                host: "example.com",
+                hostname: "example.com",
+            },
+        });
+        localStorage.setItem("noomers_ignore", "true");
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+        await trackEvent(debugClient(true), "signup");
+
+        expect(info).toHaveBeenCalledWith("[noomers] signup skipped: noomers_ignore");
+    });
+
+    test("stays silent on skip when debug is off", async () => {
+        Object.defineProperty(window, "location", {
+            writable: true,
+            value: {
+                pathname: "/test-path",
+                search: "",
+                host: "localhost:3000",
+                hostname: "localhost",
+            },
+        });
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+        await trackPageview(debugClient(false));
+
+        expect(info).not.toHaveBeenCalled();
+    });
+});
+
+describe("pageview ordering", () => {
+    const makeRequestMock = vi.fn();
+
+    beforeEach(() => {
+        vi.spyOn(requestModule, "makeRequest").mockImplementation(
+            makeRequestMock,
+        );
+        makeRequestMock.mockReset();
+        Object.defineProperty(window, "location", {
+            writable: true,
+            value: {
+                pathname: "/test-path",
+                search: "",
+                host: "example.com",
+                hostname: "example.com",
+            },
+        });
+        Object.defineProperty(document, "visibilityState", {
+            writable: true,
+            configurable: true,
+            value: "visible",
+        });
+        vi.spyOn(document, "querySelector").mockReturnValue(null);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test("an event tracked while /cache is pending flushes the pageview first, exactly once", async () => {
+        let resolveCache: (value: { ht: number }) => void = () => {};
+        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    resolveCache = resolve;
+                }),
+        );
+        const client = new Client({
+            siteId: "test-site",
+            reporterUrl: "https://example.com/collect",
+            autoTrackPageviews: false,
+        });
+
+        const pageviewPromise = trackPageview(client);
+        await trackEvent(client, "signup");
+
+        // event flush sent the pending pageview with the fallback hit type
+        expect(makeRequestMock).toHaveBeenCalledTimes(2);
+        const first = makeRequestMock.mock.calls[0][1] as Record<string, string>;
+        expect(first.en).toBeUndefined();
+        expect(first.ht).toBe("1");
+        const second = makeRequestMock.mock.calls[1][1] as Record<string, string>;
+        expect(second.en).toBe("signup");
+
+        // when /cache resolves later, the pageview must not be sent again
+        resolveCache({ ht: 2 });
+        await pageviewPromise;
+        expect(makeRequestMock).toHaveBeenCalledTimes(2);
+    });
+});

@@ -308,6 +308,39 @@ export async function props(c: Ctx, request: Request) {
   });
 }
 
+/** Steps starting with "/" are pages; anything else is an event name. */
+const funnelSteps = z
+  .array(z.string().trim().min(1).max(2048))
+  .min(2)
+  .max(8)
+  .refine((steps) => new Set(steps).size === steps.length);
+
+/** GET /api/dashboard/funnel?steps=["/","signup"] */
+export async function funnel(c: Ctx, request: Request) {
+  const { interval = "7d", site, steps: rawSteps = "" } = paramsFromUrl(request.url);
+  let steps: string[];
+  try {
+    steps = funnelSteps.parse(JSON.parse(rawSteps));
+  } catch {
+    return Response.json(
+      { error: "steps must be 2 to 8 different pages or events" },
+      { status: 400 },
+    );
+  }
+  const siteCtx = await resolveSiteContext(c, site);
+  if (siteCtx instanceof Response) return siteCtx;
+  const range = dateRange(interval, siteCtx.timezone);
+  if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
+  const results = await c.sessionAnalytics().getFunnel(
+    siteCtx.siteKey,
+    range.startDate,
+    range.endDate,
+    getFiltersFromSearchParams(searchParams(request)),
+    steps.map((value) => ({ type: value.startsWith("/") ? "pageview" : "event", value })),
+  );
+  return Response.json({ steps: results.map((result, i) => ({ step: steps[i], ...result })) });
+}
+
 /** Card endpoints — URL segment → breakdown dimension/metric/transform. */
 interface BreakdownCard {
   dimension: SessionDimension;
@@ -375,6 +408,7 @@ export const dashboardApi = new Hono<{
   .get("/api/dashboard/goals", (c) => goals(c.get("ctx"), c.req.raw))
   .post("/api/dashboard/goals", (c) => mutateGoal(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/props", (c) => props(c.get("ctx"), c.req.raw))
+  .get("/api/dashboard/funnel", (c) => funnel(c.get("ctx"), c.req.raw))
   .get("/api/dashboard/api-keys", (c) => listApiKeys(c.get("ctx")))
   .post("/api/dashboard/api-keys", (c) => createApiKey(c.get("ctx"), c.req.raw))
   .delete("/api/dashboard/api-keys/:id", (c) => revokeApiKey(c.get("ctx"), c.req.param("id")))

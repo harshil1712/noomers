@@ -86,6 +86,11 @@ export interface R2StatsFilter {
   values: string[];
 }
 
+export interface FunnelStep {
+  type: "event" | "pageview";
+  value: string;
+}
+
 export interface SessionTimeBucket {
   label: string;
   start: Date;
@@ -238,6 +243,12 @@ function filtersToPredicate(filters: SearchFilters | R2StatsFilter[]): string {
     .filter(Boolean)
     .join(" AND ");
   return predicates || "TRUE";
+}
+
+function eventPredicate({ type, value }: FunnelStep): string {
+  return type === "pageview"
+    ? `event_type = 'pageview' AND pathname = ${sqlString(value)}`
+    : `event_type <> 'engagement' AND event_name = ${sqlString(value)}`;
 }
 
 function basicOrderExpression(field: R2OrderField): string {
@@ -568,7 +579,7 @@ export class R2SQLAPI {
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
         throw new Error(`Invalid event property key: ${key}`);
       }
-      propsExpression = `json_get_str(event_properties, ${sqlString(key)})`;
+      propsExpression = `json_as_text(event_properties, ${sqlString(key)})`;
       eventDimension = "event_properties";
     }
     const dimensionExpression = dimension
@@ -591,6 +602,7 @@ export class R2SQLAPI {
               "hostname",
               "event_name",
               ...(eventDimension ? [eventDimension] : []),
+              ...FILTER_COLUMN_LIST,
             ])},
             events AS (
                 SELECT
@@ -714,16 +726,12 @@ export class R2SQLAPI {
     const usesProps = goals.some((goal) => Object.keys(goal.customProps).length > 0);
     const usesRevenue = goals.some((goal) => goal.currency);
     const predicates = goals.map((goal) => {
-      const parts = [
-        goal.type === "pageview"
-          ? `event_type = 'pageview' AND pathname = ${sqlString(goal.value)}`
-          : `event_type <> 'engagement' AND event_name = ${sqlString(goal.value)}`,
-      ];
+      const parts = [eventPredicate(goal)];
       for (const [key, value] of Object.entries(goal.customProps)) {
         if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
           throw new Error(`Invalid goal property key: ${key}`);
         }
-        parts.push(`json_get_str(event_properties, ${sqlString(key)}) = ${sqlString(value)}`);
+        parts.push(`json_as_text(event_properties, ${sqlString(key)}) = ${sqlString(value)}`);
       }
       return `(${parts.join(" AND ")})`;
     });
@@ -792,6 +800,52 @@ export class R2SQLAPI {
     };
   }
 
+  /**
+   * Ordered funnel. Visitor IDs rotate daily and are hostname-scoped, so every
+   * step must happen on the same UTC day and hostname. Filters pick who enters:
+   * a visitor counts from their first event matching the filters, because later
+   * steps no longer carry the landing page's referrer or campaign.
+   */
+  async getFunnel(
+    siteId: string,
+    startDate: Date,
+    endDate: Date,
+    filters: SearchFilters | R2StatsFilter[],
+    steps: FunnelStep[],
+  ): Promise<Array<{ visitors: number; events: number }>> {
+    const start = sqlString(startDate.toISOString());
+    const end = sqlString(endDate.toISOString());
+    const reached = [filtersToPredicate(filters), ...steps.map(eventPredicate)].map(
+      (predicate, i) => `
+            reached_${i} AS (
+                SELECT *, MIN(CASE WHEN ${predicate}${i > 0 ? ` AND event_ts >= ts_${i - 1}` : ""}
+                    THEN event_ts END) OVER (PARTITION BY visitor_id) AS ts_${i}
+                FROM ${i > 0 ? `reached_${i - 1}` : "events"}
+            )`,
+    );
+    const stepColumns = steps.map(
+      (step, i) => `COUNT(DISTINCT CASE WHEN ts_${i + 1} IS NOT NULL THEN visitor_id END) AS v_${i},
+                SUM(CASE WHEN ${eventPredicate(step)} THEN 1 ELSE 0 END) AS e_${i}`,
+    );
+    const [row = {}] = await this.query<Record<string, string | number | null>>(
+      `WITH ${deduplicatedEventsCte(this.tables, siteId, start, end, FILTER_COLUMN_LIST)},
+            events AS (
+                SELECT *, TRY_CAST(received_at AS TIMESTAMP) AS event_ts
+                FROM deduplicated_events
+                WHERE ${KEEP_DEDUPLICATED_ROW}
+                    AND visitor_id <> ''
+                    AND event_type <> 'engagement'
+            ),${reached.join(",")}
+            SELECT ${stepColumns.join(",\n                ")}
+            FROM reached_${steps.length}`,
+      endDate.getTime(),
+    );
+    return steps.map((_, i) => ({
+      visitors: Number(row[`v_${i}`] || 0),
+      events: Number(row[`e_${i}`] || 0),
+    }));
+  }
+
   async getSessionBreakdown(
     siteId: string,
     startDate: Date,
@@ -833,7 +887,7 @@ export class R2SQLAPI {
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
         throw new Error(`Invalid event property key: ${key}`);
       }
-      eventDimensionSql = `json_get_str(event_properties, ${sqlString(key)})`;
+      eventDimensionSql = `json_as_text(event_properties, ${sqlString(key)})`;
       eventDimension = eventDimensionSql;
       dimensionColumns = ["event_properties", "event_name"];
     }

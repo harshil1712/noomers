@@ -25,6 +25,7 @@ import { themeColor, useIsDark } from "../../lib/use-is-dark";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
 import { AddSiteDialog } from "../../components/dashboard/add-site-dialog";
 import { TrackerSnippetBlock } from "../../components/dashboard/tracker-snippet-block";
+import { FunnelTab } from "../../components/dashboard/funnel-tab";
 import { AccountUnavailableNotice } from "../../components/dashboard/account-unavailable-notice";
 import {
   dashboardApi,
@@ -109,6 +110,7 @@ interface SearchParams {
   site?: string;
   interval?: string;
   tab?: string;
+  steps?: string[];
   path?: string;
   name?: string;
   referrer?: string;
@@ -123,11 +125,12 @@ interface SearchParams {
   utmContent?: string;
 }
 
-const searchSchema = z.object(
-  Object.fromEntries(
+const searchSchema = z.object({
+  ...Object.fromEntries(
     ["site", "interval", "tab", ...FILTER_KEYS].map((key) => [key, z.optional(z.string())]),
   ),
-);
+  steps: z.optional(z.array(z.string())),
+});
 
 export const Route = createFileRoute("/_authed/dashboard")({
   validateSearch: (search: z.input<typeof searchSchema>): SearchParams => {
@@ -220,9 +223,12 @@ function Dashboard() {
 
   const interval = reportingPeriod(search.interval, "7d");
   const timezone = siteList?.find((s) => s.domain === (search.site ?? ""))?.timezone ?? "UTC";
-  const tab = search.tab === "realtime" ? "realtime" : "overview";
+  const tab =
+    search.tab === "realtime" ? "realtime" : search.tab === "funnel" ? "funnel" : "overview";
   useDocumentTitle(
-    site ? `${site} · ${tab === "realtime" ? "Realtime" : "Overview"}` : "Dashboard",
+    site
+      ? `${site} · ${tab === "realtime" ? "Realtime" : tab === "funnel" ? "Funnel" : "Overview"}`
+      : "Dashboard",
   );
   const filters = useMemo(() => {
     const out: Record<string, string> = {};
@@ -304,6 +310,7 @@ function Dashboard() {
               variant="segmented"
               tabs={[
                 { value: "overview", label: "Overview" },
+                { value: "funnel", label: "Funnel" },
                 { value: "realtime", label: "Realtime" },
               ]}
               selectedValue={tab}
@@ -342,7 +349,7 @@ function Dashboard() {
         </div>
       </div>
 
-      {tab === "overview" && Object.keys(filters).length > 0 && (
+      {tab !== "realtime" && Object.keys(filters).length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {FILTER_KEYS.filter((key) => filters[key]).map((key) => (
             <Badge key={key} variant="primary">
@@ -405,6 +412,13 @@ function Dashboard() {
         <DashboardSkeleton />
       ) : tab === "realtime" ? (
         <RealtimeTab realtime={realtime} />
+      ) : tab === "funnel" ? (
+        <FunnelTab
+          query={query}
+          steps={search.steps ?? []}
+          hasFilters={Object.keys(filters).length > 0}
+          onSubmit={(steps) => setSearch({ steps })}
+        />
       ) : (
         <OverviewTab
           query={query}
@@ -1173,6 +1187,54 @@ function RealtimeTab({ realtime }: { realtime: ReturnType<typeof useRealtime> })
           </div>
         </Surface>
       )}
+      {stats && (
+        <Surface className="rounded-xl p-4">
+          <Text variant="heading3" as="h2">
+            Recent events
+          </Text>
+          {stats.recentEvents.length === 0 ? (
+            <div className="mt-3">
+              <Empty
+                title="No recent events"
+                description='Send one with noomers.track("signup").'
+              />
+            </div>
+          ) : (
+            <div className="mt-3">
+              <Table layout="fixed">
+                <Table.Header>
+                  <Table.Row>
+                    <Table.Head>
+                      <span className="mono-label">Event</span>
+                    </Table.Head>
+                    <Table.Head>
+                      <span className="mono-label">Page</span>
+                    </Table.Head>
+                    <Table.Head className="w-24 text-right">
+                      <span className="mono-label">Time</span>
+                    </Table.Head>
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {stats.recentEvents.map((event, index) => (
+                    <Table.Row key={`${event.receivedAt}-${index}`}>
+                      <Table.Cell>
+                        <span className="truncate">{event.name}</span>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className="truncate">{event.pathname}</span>
+                      </Table.Cell>
+                      <Table.Cell className="tabular-nums text-right">
+                        {new Date(event.receivedAt).toLocaleTimeString()}
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table>
+            </div>
+          )}
+        </Surface>
+      )}
     </div>
   );
 }
@@ -1243,7 +1305,7 @@ function EmptyRows({ site, card }: { site: string; card: string }) {
     return (
       <Empty
         title="No custom events in this range"
-        description="Send events with the tracker's track() call."
+        description='Send one with noomers.track("signup") from your site.'
       />
     );
   }

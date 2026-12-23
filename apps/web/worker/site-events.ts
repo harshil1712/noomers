@@ -18,12 +18,14 @@ export interface RealtimeStats {
   topPages: { pathname: string; views: number }[];
   topReferrers: { referrer: string; views: number }[];
   topCountries: { country: string; views: number }[];
+  recentEvents: { name: string; pathname: string; receivedAt: number }[];
 }
 
 interface EventRow {
   received_ms: number;
   visitor_id: string;
   event_type: string;
+  event_name: string | null;
   pathname: string;
   referrer: string;
   country: string;
@@ -48,22 +50,31 @@ export class SiteEvents extends DurableObject<Env> {
                 received_ms INTEGER NOT NULL,
                 visitor_id TEXT,
                 event_type TEXT,
+                event_name TEXT,
                 pathname TEXT,
                 referrer TEXT,
                 country TEXT
             )
         `);
+    // DOs created before event_name existed keep their table; add the column.
+    const columns = this.ctx.storage.sql
+      .exec("SELECT name FROM pragma_table_info('events')")
+      .toArray() as unknown as { name: string }[];
+    if (!columns.some((column) => column.name === "event_name")) {
+      this.ctx.storage.sql.exec("ALTER TABLE events ADD COLUMN event_name TEXT");
+    }
   }
 
   async record(event: DurableEvent): Promise<void> {
     const receivedMs = Date.parse(event.received_at);
     this.ctx.storage.sql.exec(
       `INSERT INTO events
-             (received_ms, visitor_id, event_type, pathname, referrer, country)
-             VALUES (?, ?, ?, ?, ?, ?)`,
+             (received_ms, visitor_id, event_type, event_name, pathname, referrer, country)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
       Number.isFinite(receivedMs) ? receivedMs : Date.now(),
       event.visitor_id,
       event.event_type,
+      event.event_name,
       event.pathname,
       event.referrer,
       event.country,
@@ -107,7 +118,7 @@ export class SiteEvents extends DurableObject<Env> {
     try {
       rows = this.ctx.storage.sql
         .exec(
-          `SELECT received_ms, visitor_id, event_type, pathname, referrer, country
+          `SELECT received_ms, visitor_id, event_type, event_name, pathname, referrer, country
                    FROM events WHERE received_ms >= ? ORDER BY seq`,
           now - 30 * 60_000,
         )
@@ -160,6 +171,16 @@ export class SiteEvents extends DurableObject<Env> {
         .slice(0, 10)
         .map(([k, views]) => ({ [key]: k, views }));
 
+    const recentEvents = rows
+      .filter((row) => row.event_type !== "pageview" && row.event_type !== "engagement")
+      .slice(-20)
+      .reverse()
+      .map((row) => ({
+        name: row.event_name ?? "",
+        pathname: row.pathname,
+        receivedAt: row.received_ms,
+      }));
+
     return {
       currentVisitors: currentVisitors.size,
       visitors30m: visitors30m.size,
@@ -168,6 +189,7 @@ export class SiteEvents extends DurableObject<Env> {
       topPages: top(pages, "pathname") as RealtimeStats["topPages"],
       topReferrers: top(referrers, "referrer") as RealtimeStats["topReferrers"],
       topCountries: top(countries, "country") as RealtimeStats["topCountries"],
+      recentEvents,
     };
   }
 

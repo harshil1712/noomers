@@ -2,6 +2,7 @@
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   cardBreakdown,
+  funnel,
   goals,
   mutateGoal,
   props,
@@ -505,5 +506,55 @@ describe("resolveSiteContext fail-closed", () => {
     );
     expect(res.status).toBe(403);
     expect(getSessionMetrics).not.toHaveBeenCalled();
+  });
+});
+
+describe("funnel", () => {
+  const request = (steps: unknown, extra = "") =>
+    url(
+      `funnel?site=example.com&interval=7d&steps=${encodeURIComponent(JSON.stringify(steps))}${extra}`,
+    );
+
+  test("maps pages and events to ordered steps and passes filters", async () => {
+    const getFunnel = vi.fn().mockResolvedValue([
+      { visitors: 10, events: 14 },
+      { visitors: 3, events: 5 },
+    ]);
+    const res = await funnel(ctx({ getFunnel }), request(["/", "signup"], "&utmSource=x"));
+    expect(getFunnel).toHaveBeenCalledWith(
+      "example.com",
+      expect.any(Date),
+      expect.any(Date),
+      { utmSource: "x" },
+      [
+        { type: "pageview", value: "/" },
+        { type: "event", value: "signup" },
+      ],
+    );
+    expect(await res.json()).toEqual({
+      steps: [
+        { step: "/", visitors: 10, events: 14 },
+        { step: "signup", visitors: 3, events: 5 },
+      ],
+    });
+  });
+
+  test.each([
+    ["one step", ["/"]],
+    ["nine steps", ["1", "2", "3", "4", "5", "6", "7", "8", "9"]],
+    ["duplicate steps", ["/", "/"]],
+    ["blank step", ["/", " "]],
+    ["non-string step", ["/", 1]],
+    ["not an array", "signup"],
+  ])("rejects %s", async (_name, steps) => {
+    const getFunnel = vi.fn();
+    const res = await funnel(ctx({ getFunnel }), request(steps));
+    expect(res.status).toBe(400);
+    expect(getFunnel).not.toHaveBeenCalled();
+  });
+
+  test("404s for a site the user does not own", async () => {
+    const res = await funnel(ctx({}, { db: siteDbStub(null) }), request(["/", "signup"]));
+    expect(res.status).toBe(404);
   });
 });

@@ -1,10 +1,10 @@
-// Use a simpler approach with a comment to explain the type
+import type { TrackEventOpts } from "./src/lib/track";
+
 declare global {
     interface Window {
-        noomers: {
-            init: (opts: any) => void;
-            trackPageview: (opts?: any) => Promise<void>;
-            cleanup: () => void;
+        noomers?: {
+            q?: ArrayLike<unknown>[];
+            track: (name: string, opts?: TrackEventOpts) => void;
         };
     }
 }

@@ -321,6 +321,30 @@ describe("collectRequestHandler", () => {
     expect(Object.values(first)).not.toContain("203.0.113.10");
   });
 
+  test("www and bare host share a visitor id while other subdomains differ", async () => {
+    const env = {
+      SITE_EVENTS: siteEventsNamespace,
+    } as unknown as Env;
+    const req = (h: string) =>
+      new Request(`https://example.com/collect?sid=example.com&h=${h}&p=/&r=`, {
+        headers: {
+          "cf-connecting-ip": "203.0.113.10",
+          "user-agent": defaultBrowserUserAgent,
+          "sec-ch-ua": '"Chromium";v="120"',
+        },
+      });
+
+    await collectRequestHandler(req("www.example.com"), env);
+    await collectRequestHandler(req("example.com"), env);
+    await collectRequestHandler(req("app.example.com"), env);
+
+    const [www, bare, app] = siteEventsStub.record.mock.calls.map((call) => call[0]);
+    expect(www.visitor_id).toMatch(/^[0-9a-f]{64}$/);
+    expect(bare.visitor_id).toBe(www.visitor_id);
+    expect(app.visitor_id).not.toBe(www.visitor_id);
+    expect(www.hostname).toBe("www.example.com");
+  });
+
   test("sends a privacy-safe canonical event to the durable stream", async () => {
     const send = siteEventsStub.record;
     const env = {
@@ -716,7 +740,8 @@ describe("collectRequestHandler", () => {
     const response = await collectRequestHandler(request, env as Env);
 
     expect(response.status).toBe(200);
-    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(response.headers.get("x-noomers-dropped")).toBe("bot");
+    expect(response.headers.get("Access-Control-Expose-Headers")).toBe("x-noomers-dropped");
     expect(response.headers.get("Content-Type")).toBe("image/gif");
     expect(response.headers.get("Last-Modified")).toBeNull();
     expect(siteEventsStub.record).not.toHaveBeenCalled();
@@ -738,7 +763,8 @@ describe("collectRequestHandler", () => {
     const response = await collectRequestHandler(request, env as Env, { asn: "16509" });
 
     expect(response.status).toBe(200);
-    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(response.headers.get("x-noomers-dropped")).toBe("datacenter");
+    expect(response.headers.get("Access-Control-Expose-Headers")).toBe("x-noomers-dropped");
     expect(siteEventsStub.record).not.toHaveBeenCalled();
   });
 
@@ -775,7 +801,8 @@ describe("collectRequestHandler", () => {
     const response = await collectRequestHandler(request, env as Env);
 
     expect(response.status).toBe(200);
-    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(response.headers.get("x-noomers-dropped")).toBe("client_hints");
+    expect(response.headers.get("Access-Control-Expose-Headers")).toBe("x-noomers-dropped");
     expect(siteEventsStub.record).not.toHaveBeenCalled();
   });
 
@@ -829,7 +856,7 @@ describe("collectRequestHandler", () => {
     const response = await collectRequestHandler(request, env as Env);
 
     expect(response.status).toBe(200);
-    expect(response.headers.get("x-noomers-dropped")).toBe("1");
+    expect(response.headers.get("x-noomers-dropped")).toBe("bot");
     expect(siteEventsStub.record).not.toHaveBeenCalled();
   });
 
@@ -1112,6 +1139,8 @@ describe("hostname allowlist", () => {
       localEnv(),
     );
     expect(r.status).toBe(200);
+    expect(r.headers.get("x-noomers-dropped")).toBe("foreign_host");
+    expect(r.headers.get("Access-Control-Expose-Headers")).toBe("x-noomers-dropped");
     expect(siteEventsStub.record).not.toHaveBeenCalled();
   });
   test("subdomain and www hosts record", async () => {
