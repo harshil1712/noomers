@@ -436,6 +436,7 @@ test("a disconnected realtime feed does not pass its last count off as live", as
         topPages: [],
         topReferrers: [],
         topCountries: [],
+        recentEvents: [],
       }),
     );
     close = () => socket.close();

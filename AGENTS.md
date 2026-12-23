@@ -33,6 +33,7 @@ vp install
 vp check            # format + lint (anti-slop) + typecheck — must be clean
 vp run -r test      # all package tests (apps/web runs under @cloudflare/vitest-plugin)
 vp run -r build     # all builds; copies tracker.js into apps/web/public
+(cd apps/web && vp run test:browser)   # Playwright app tests; CI runs these too
 vp install --frozen-lockfile
 ```
 
