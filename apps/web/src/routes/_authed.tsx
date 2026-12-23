@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, redirect, useRouter } from "@tanstack/react-ro
 import { useEffect, useRef } from "react";
 import { Button, Loader } from "@cloudflare/kumo";
 import { authClient, useSession } from "../lib/auth-client";
+import { loadPublicConfig } from "../lib/public-config";
 import { syncSitesUser } from "../lib/use-sites";
 import AppShell from "../components/app-shell";
 
@@ -15,6 +16,12 @@ export const Route = createFileRoute("/_authed")({
         throw new Error("Couldn't verify your session", { cause: error });
       }
       syncSitesUser(null);
+      // A hosted deployment can send signed-out visitors somewhere else
+      // entirely (full document, possibly off this app).
+      const { dashboard } = await loadPublicConfig();
+      if (dashboard.signInPath !== "/sign-in") {
+        throw redirect({ href: dashboard.signInPath, reloadDocument: true });
+      }
       throw redirect({ to: "/sign-in", search: { notice: undefined } });
     }
     // Seed the session atom from the verified route session so a failed mount

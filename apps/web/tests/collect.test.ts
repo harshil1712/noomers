@@ -1,7 +1,9 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vite-plus/test";
-import { collectRequestHandler } from "../worker/analytics/collect";
+import { collectRequestHandler, type CollectionGate } from "../worker/analytics/collect";
+import { handleCollectRequest } from "../worker/routes/collect";
 import { resetVisitorSaltCacheForTests } from "../worker/analytics/visitor-salt";
 import { createSiteEventsStub } from "../worker/__testutils__/site-events";
+import type { CollectionFilters } from "../src/lib/collection-filters";
 
 const { stub: siteEventsStub, namespace: siteEventsNamespace } = createSiteEventsStub();
 const siteEventsRecord = siteEventsStub.record;
@@ -25,7 +27,14 @@ describe("collect endpoint", () => {
       DB: {
         prepare: vi.fn(() => ({
           bind: vi.fn().mockReturnThis(),
-          first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
+          first: vi.fn().mockResolvedValue({
+            tombstoned: 0,
+            site_key: SITE_KEY,
+            domain: "example.com",
+            owner_id: "owner-1",
+            matches: 1,
+            collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
+          }),
         })),
         batch: vi
           .fn()
@@ -139,6 +148,342 @@ describe("collect endpoint", () => {
     expect(response.status).toBe(200);
     expect(siteEventsRecord).toHaveBeenCalledOnce();
   });
+
+  test("unsupported methods get a 405 before any lookup", async () => {
+    for (const method of ["HEAD", "PUT", "DELETE", "PATCH"]) {
+      const response = await collectRequestHandler(
+        new Request("https://example.com/collect?sid=example.com&p=/test&h=example.com&r=", {
+          method,
+          headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
+        }),
+        mockEnv,
+      );
+      expect(response.status, method).toBe(405);
+      expect(response.headers.get("Allow")).toBe("GET, POST, OPTIONS");
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    }
+    expect(mockEnv.DB.prepare).not.toHaveBeenCalled();
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("OPTIONS preflight is a 204 without touching DB, gate or pipeline", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const limit = vi.fn().mockResolvedValue({ success: true });
+    const env = { ...mockEnv, EVENT_STREAM: { send }, COLLECT_RATE_LIMIT: { limit } };
+    const gate = vi.fn().mockResolvedValue(false);
+    const response = await collectRequestHandler(
+      new Request("https://example.com/collect?sid=example.com", { method: "OPTIONS" }),
+      env,
+      {},
+      "domain",
+      gate,
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Access-Control-Max-Age")).toBe("86400");
+    expect(mockEnv.DB.prepare).not.toHaveBeenCalled();
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(limit).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("a denying collection gate silently drops before salt or writes", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const env = { ...mockEnv, EVENT_STREAM: { send } };
+    const gate = vi.fn().mockResolvedValue(false);
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = await collectRequestHandler(request, env, {}, "domain", gate);
+
+    // A gate denial is indistinguishable from any other dropped hit.
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBe("filtered");
+    expect(gate).toHaveBeenCalledWith({
+      siteKey: SITE_KEY,
+      ownerId: "owner-1",
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
+    expect(mockEnv.DB.prepare).not.toHaveBeenCalledWith(expect.stringContaining("visitor_salts"));
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("a gate resolving to anything but true is still a silent drop", async () => {
+    const gate = vi.fn().mockResolvedValue("true");
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = await collectRequestHandler(request, mockEnv, {}, "domain", gate);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBe("filtered");
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("handleCollectRequest registers waitUntil synchronously, denied ownerless site writes nothing", async () => {
+    const ownerlessEnv = {
+      ...mockEnv,
+      DB: {
+        prepare: vi.fn(() => ({
+          bind: vi.fn().mockReturnThis(),
+          first: vi.fn().mockResolvedValue({
+            tombstoned: 0,
+            site_key: SITE_KEY,
+            domain: "example.com",
+            owner_id: null,
+            matches: 1,
+            collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
+          }),
+        })),
+        batch: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const gate = vi.fn().mockResolvedValue(false);
+    const registered: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void registered.push(p) };
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = handleCollectRequest(request, ownerlessEnv, ctx, {
+      siteIdentityMode: "domain",
+      collectionGate: gate,
+    });
+
+    // Registration happens before the first await of the response.
+    expect(registered).toHaveLength(1);
+    const resolved = await response;
+    expect(resolved.status).toBe(200);
+    expect(resolved.headers.get("access-control-allow-origin")).toBe("*");
+    expect(resolved.headers.get("x-noomers-dropped")).toBe("filtered");
+    await Promise.all(registered);
+    expect(gate).toHaveBeenCalledWith({
+      siteKey: SITE_KEY,
+      ownerId: null,
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
+    expect(ownerlessEnv.DB.prepare).not.toHaveBeenCalledWith(
+      expect.stringContaining("visitor_salts"),
+    );
+    expect(ownerlessEnv.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("handleCollectRequest adds CORS to a tracker_id 404", async () => {
+    const unknownEnv = {
+      ...mockEnv,
+      DB: {
+        ...mockEnv.DB,
+        prepare: vi.fn(() => ({
+          bind: vi.fn().mockReturnThis(),
+          first: vi.fn().mockResolvedValue(null),
+        })),
+      },
+    };
+    const registered: Promise<unknown>[] = [];
+    const response = handleCollectRequest(
+      new Request("https://example.com/collect?sid=missing-tracker&p=/&h=example.com"),
+      unknownEnv,
+      { waitUntil: (p: Promise<unknown>) => void registered.push(p) },
+      { siteIdentityMode: "tracker_id" },
+    );
+
+    const resolved = await response;
+    expect(resolved.status).toBe(404);
+    expect(resolved.headers.get("access-control-allow-origin")).toBe("*");
+    expect(registered).toHaveLength(1);
+  });
+
+  test("a throwing collection gate returns 503 before salt or writes", async () => {
+    const gate = vi.fn().mockRejectedValue(new Error("gate down"));
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = await collectRequestHandler(request, mockEnv, {}, "domain", gate);
+
+    expect(response.status).toBe(503);
+    expect(mockEnv.DB.prepare).not.toHaveBeenCalledWith(expect.stringContaining("visitor_salts"));
+    expect(mockEnv.DB.batch).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["", "pageview"],
+    ["&en=engagement", "custom"],
+    ["&et=engagement&e=0&sd=1", "engagement"],
+  ] as const)(
+    "the gate sees the resolved event type %s → %s and keeps its release unused",
+    async (extraParams, expected) => {
+      const release = vi.fn(async () => {});
+      const gate: CollectionGate = async (input) => {
+        expect(input.eventType).toBe(expected);
+        input.onIngestFailure(release);
+        return true;
+      };
+      const request = new Request(
+        `https://example.com/collect?sid=example.com&p=/test&h=example.com&r=${extraParams}`,
+        {
+          method: "POST",
+          headers: {
+            "user-agent": browserUserAgent,
+            "sec-ch-ua": '"Chromium";v="120"',
+          },
+        },
+      );
+
+      const response = await collectRequestHandler(request, mockEnv, {}, "domain", gate);
+
+      expect(response.status).toBe(200);
+      expect(siteEventsRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ event_type: expected }),
+      );
+      // No pipeline locally — ingest counts as delivered, so no cleanup runs.
+      expect(release).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["salt", "send", "realtime", "ok", "release throws"] as const)(
+    "an admitted event runs gate cleanup only when it never reaches storage: %s",
+    async (kind) => {
+      const send = vi.fn();
+      if (kind === "send" || kind === "release throws") {
+        send.mockRejectedValue(new Error("pipeline down"));
+      } else {
+        send.mockResolvedValue(undefined);
+      }
+      if (kind === "realtime") {
+        siteEventsRecord.mockRejectedValueOnce(new Error("durable object down"));
+      }
+      if (kind === "salt") {
+        mockEnv.DB.batch.mockRejectedValueOnce(new Error("salt down"));
+      }
+      const release = vi.fn(async () => {
+        if (kind === "release throws") throw new Error("cleanup failed");
+      });
+      const gate: CollectionGate = async (input) => {
+        input.onIngestFailure(release);
+        return true;
+      };
+      const env = { ...mockEnv, EVENT_STREAM: { send } };
+      const request = new Request(
+        "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+        { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+      );
+
+      const response = await collectRequestHandler(request, env, {}, "domain", gate);
+
+      expect(response.status).toBe(kind === "ok" ? 200 : 500);
+      const shouldRelease = kind === "salt" || kind === "send" || kind === "release throws";
+      expect(release).toHaveBeenCalledTimes(shouldRelease ? 1 : 0);
+      // Confirmed ingest never releases, even when realtime then fails.
+      if (kind === "realtime") expect(send).toHaveBeenCalledOnce();
+    },
+  );
+
+  test("a missing SITE_EVENTS binding fails closed before the gate runs", async () => {
+    const gate = vi.fn().mockResolvedValue(true);
+    const env = { ...mockEnv, SITE_EVENTS: undefined };
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=example.com&r=&ht=1",
+      { headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' } },
+    );
+
+    const response = await collectRequestHandler(request, env, {}, "domain", gate);
+
+    expect(response.status).toBe(500);
+    expect(gate).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("a trusted server-token request with a foreign host still hits the gate", async () => {
+    const gate = vi.fn().mockResolvedValue(true);
+    const env = { ...mockEnv, SERVER_EVENTS_TOKEN: "secret-token" };
+    const request = new Request(
+      "https://example.com/collect?sid=example.com&p=/test&h=evil.example&r=&ht=1",
+      {
+        headers: {
+          "user-agent": browserUserAgent,
+          authorization: "Bearer secret-token",
+        },
+      },
+    );
+
+    const response = await collectRequestHandler(request, env, {}, "domain", gate);
+
+    expect(response.status).toBe(200);
+    expect(gate).toHaveBeenCalledWith({
+      siteKey: SITE_KEY,
+      ownerId: "owner-1",
+      eventType: "pageview",
+      onIngestFailure: expect.any(Function),
+    });
+    expect(siteEventsRecord).toHaveBeenCalledOnce();
+  });
+
+  test("bot, foreign-host and malformed requests never reach the gate", async () => {
+    const gate = vi.fn().mockResolvedValue(false);
+
+    const bot = await collectRequestHandler(
+      new Request("https://example.com/collect?sid=example.com&p=/test&h=example.com&r=", {
+        headers: { "user-agent": "agent-browser" },
+      }),
+      mockEnv,
+      {},
+      "domain",
+      gate,
+    );
+    expect(bot.status).toBe(200);
+    expect(bot.headers.get("x-noomers-dropped")).toBe("bot");
+
+    const foreign = await collectRequestHandler(
+      new Request("https://example.com/collect?sid=example.com&p=/test&h=evil.example&r=", {
+        headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
+      }),
+      mockEnv,
+      {},
+      "domain",
+      gate,
+    );
+    expect(foreign.status).toBe(200);
+    expect(foreign.headers.get("x-noomers-dropped")).toBe("foreign_host");
+
+    const malformed = await collectRequestHandler(
+      new Request("https://example.com/collect", {
+        method: "POST",
+        headers: { "user-agent": browserUserAgent, "sec-ch-ua": '"Chromium";v="120"' },
+        body: new URLSearchParams({
+          sid: "example.com",
+          h: "example.com",
+          p: "/a",
+          et: "engagement",
+          e: "500",
+        }),
+      }),
+      mockEnv,
+      {},
+      "domain",
+      gate,
+    );
+    expect(malformed.status).toBe(400);
+
+    expect(gate).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
 });
 describe("page hostname normalization", () => {
   beforeEach(() => {
@@ -150,7 +495,13 @@ describe("page hostname normalization", () => {
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
-        first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
+        first: vi.fn().mockResolvedValue({
+          tombstoned: 0,
+          site_key: SITE_KEY,
+          domain: "example.com",
+          matches: 1,
+          collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
+        }),
       })),
       batch: vi
         .fn()
@@ -226,7 +577,13 @@ describe("waitUntil registration at route entry", () => {
     DB: {
       prepare: vi.fn(() => ({
         bind: vi.fn().mockReturnThis(),
-        first: vi.fn().mockResolvedValue({ status: "active", site_key: SITE_KEY }),
+        first: vi.fn().mockResolvedValue({
+          tombstoned: 0,
+          site_key: SITE_KEY,
+          domain: "example.com",
+          matches: 1,
+          collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
+        }),
       })),
       batch: vi
         .fn()
@@ -242,6 +599,7 @@ describe("waitUntil registration at route entry", () => {
     const c = {
       req: { raw: request, header: () => null },
       env,
+      get: () => "domain",
       executionCtx: { waitUntil: (p: Promise<unknown>) => waitUntilCalls.push(p) },
     } as never;
     return { c, waitUntilCalls };
@@ -278,6 +636,234 @@ describe("waitUntil registration at route entry", () => {
     const res = await handleCollect(c);
     expect(res.status).toBe(500);
     await expect(waitUntilCalls[0]).resolves.toBeDefined();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe("per-site collection filters", () => {
+  const filtersEnv = (
+    collectionFilters: CollectionFilters | string,
+    options: { trackerId?: string } = {},
+  ) => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const env = {
+      SITE_EVENTS: siteEventsNamespace,
+      EVENT_STREAM: { send },
+      SERVER_EVENTS_TOKEN: "secret-token",
+      DB: {
+        prepare: vi.fn(() => ({
+          bind: vi.fn().mockReturnThis(),
+          first: vi.fn().mockResolvedValue({
+            tombstoned: 0,
+            site_key: SITE_KEY,
+            tracker_id: options.trackerId ?? "tracker-1",
+            domain: "example.com",
+            owner_id: "owner-1",
+            matches: 1,
+            collection_filters:
+              typeof collectionFilters === "string"
+                ? collectionFilters
+                : JSON.stringify(collectionFilters),
+          }),
+        })),
+        batch: vi
+          .fn()
+          .mockResolvedValue([
+            { results: [] },
+            { results: [{ salt: "test-salt" }] },
+            { results: [] },
+          ]),
+      },
+    };
+    return { env, send };
+  };
+
+  const filterRequest = (query: string, headers: Record<string, string> = {}) =>
+    new Request(`https://example.com/collect?${query}`, {
+      headers: {
+        "user-agent": browserUserAgent,
+        "sec-ch-ua": '"Chromium";v="120"',
+        ...headers,
+      },
+    });
+
+  const collect = async (
+    collectionFilters: CollectionFilters | string,
+    query = "sid=example.com&p=/test&h=example.com&r=&ht=1",
+    options: {
+      headers?: Record<string, string>;
+      mode?: "domain" | "tracker_id";
+      gate?: CollectionGate;
+    } = {},
+  ) => {
+    const { env, send } = filtersEnv(collectionFilters);
+    const gate = options.gate ?? vi.fn().mockResolvedValue(true);
+    const request = filterRequest(query, options.headers);
+    const response = await collectRequestHandler(request, env, {}, options.mode ?? "domain", gate);
+    return { response, send, gate, env };
+  };
+
+  const empty = { allowedHostnames: [], blockedReferrerHosts: [] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetVisitorSaltCacheForTests();
+  });
+
+  test("empty filters leave collection unchanged", async () => {
+    const { response, send, gate } = await collect(empty);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+    expect(gate).toHaveBeenCalledOnce();
+    expect(siteEventsRecord).toHaveBeenCalledOnce();
+  });
+
+  test("an exact allowed page host and matching origin are accepted", async () => {
+    const { response, send } = await collect(
+      { allowedHostnames: ["example.com", "www.example.com"], blockedReferrerHosts: [] },
+      "sid=example.com&p=/test&h=https%3A%2F%2Fwww.example.com&r=&ht=1",
+      { headers: { origin: "https://www.example.com" } },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  test("allowed host matching is case- and trailing-dot-insensitive but www-distinct", async () => {
+    const exact = await collect(
+      { allowedHostnames: ["www.example.com"], blockedReferrerHosts: [] },
+      "sid=example.com&p=/test&h=WWW.EXAMPLE.COM.&r=&ht=1",
+    );
+    expect(exact.response.headers.get("x-noomers-dropped")).toBeNull();
+    vi.clearAllMocks();
+
+    const distinct = await collect(
+      { allowedHostnames: ["example.com"], blockedReferrerHosts: [] },
+      "sid=example.com&p=/test&h=www.example.com&r=&ht=1",
+    );
+    expect(distinct.response.headers.get("x-noomers-dropped")).toBe("filtered");
+    expect(distinct.send).not.toHaveBeenCalled();
+    expect(distinct.gate).not.toHaveBeenCalled();
+    expect(siteEventsRecord).not.toHaveBeenCalled();
+  });
+
+  test("allowlists require both the page host and a supplied origin to be listed", async () => {
+    const filters = { allowedHostnames: ["example.com"], blockedReferrerHosts: [] };
+    const noOrigin = await collect(filters);
+    expect(noOrigin.response.headers.get("x-noomers-dropped")).toBeNull();
+
+    const mismatchedOrigin = await collect(filters, undefined, {
+      headers: { origin: "https://www.example.com" },
+    });
+    expect(mismatchedOrigin.response.headers.get("x-noomers-dropped")).toBe("filtered");
+    expect(mismatchedOrigin.send).not.toHaveBeenCalled();
+    expect(mismatchedOrigin.gate).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a bare host", "www.example.com", "foreign_host"],
+    ["whitespace", "   ", "filtered"],
+    ["empty", "", "filtered"],
+    ["an ftp scheme", "ftp://www.example.com", "filtered"],
+    ["an unlisted subdomain", "https://docs.example.com", "filtered"],
+  ])(
+    "a nonempty allowlist drops %s origins before the gate or stream",
+    async (_name, origin, reason) => {
+      const { response, send, gate } = await collect(
+        { allowedHostnames: ["example.com"], blockedReferrerHosts: [] },
+        undefined,
+        { headers: { origin } },
+      );
+      expect(response.headers.get("x-noomers-dropped")).toBe(reason);
+      expect(send).not.toHaveBeenCalled();
+      expect(gate).not.toHaveBeenCalled();
+      expect(siteEventsRecord).not.toHaveBeenCalled();
+    },
+  );
+
+  test("an unlisted subdomain is dropped even though it passes baseline host validation", async () => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: ["example.com"], blockedReferrerHosts: [] },
+      "sid=example.com&p=/test&h=docs.example.com&r=&ht=1",
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBe("filtered");
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a bare host", "spam.example"],
+    ["an https URL", "https://spam.example/path?x=1"],
+    ["a dot-delimited subdomain", "https://deep.spam.example/"],
+    ["a scheme-relative URL", "//sub.spam.example/path"],
+  ])("blocked referrers drop %s", async (_name, referrer) => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: [], blockedReferrerHosts: ["spam.example"] },
+      `sid=example.com&p=/test&h=example.com&r=${encodeURIComponent(referrer)}&ht=1`,
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBe("filtered");
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  test("blocked referrers require a dot boundary", async () => {
+    const { response, send } = await collect(
+      { allowedHostnames: [], blockedReferrerHosts: ["spam.example"] },
+      `sid=example.com&p=/test&h=example.com&r=${encodeURIComponent("https://notspam.example/")}&ht=1`,
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  test("self-referrals are ignored, including www variants", async () => {
+    const { response, send } = await collect(
+      { allowedHostnames: [], blockedReferrerHosts: ["example.com"] },
+      `sid=example.com&p=/test&h=www.example.com&r=${encodeURIComponent("https://example.com/in")}&ht=1`,
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  test("missing and malformed referrers are ignored", async () => {
+    for (const referrer of ["", "not a url", "ftp://spam.example/"]) {
+      const { response, send } = await collect(
+        { allowedHostnames: [], blockedReferrerHosts: ["spam.example"] },
+        `sid=example.com&p=/test&h=example.com&r=${encodeURIComponent(referrer)}&ht=1`,
+      );
+      expect(response.headers.get("x-noomers-dropped")).toBeNull();
+      expect(send).toHaveBeenCalledOnce();
+    }
+  });
+
+  test("the trusted server-token path bypasses collection filters", async () => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: ["only.example.com"], blockedReferrerHosts: ["spam.example"] },
+      "sid=example.com&p=/test&h=other.example&r=spam.example&ht=1",
+      { headers: { authorization: "Bearer secret-token" } },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-noomers-dropped")).toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+    expect(gate).toHaveBeenCalledOnce();
+  });
+
+  test("filters apply in tracker_id identity mode", async () => {
+    const { response, send, gate } = await collect(
+      { allowedHostnames: ["example.com"], blockedReferrerHosts: [] },
+      "sid=tracker-1&p=/test&h=www.example.com&r=&ht=1",
+      { mode: "tracker_id" },
+    );
+    expect(response.headers.get("x-noomers-dropped")).toBe("filtered");
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  test("corrupt stored filter data fails closed with 503 before the gate or stream", async () => {
+    const { response, send, gate } = await collect('{"allowedHostnames":"example.com"}');
+    expect(response.status).toBe(503);
+    expect(send).not.toHaveBeenCalled();
+    expect(gate).not.toHaveBeenCalled();
     expect(siteEventsRecord).not.toHaveBeenCalled();
   });
 });

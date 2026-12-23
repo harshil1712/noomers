@@ -10,7 +10,8 @@ import {
   StatsAPIError,
 } from "../analytics/stats-api";
 import type { R2SQLAPI, SessionDimension, SessionMetricsRow } from "../analytics/r2-sql";
-import { SitesRepository } from "../sites/repository";
+import { SitesRepository, type SiteIdentityMode } from "../sites/repository";
+import { hasCollectionFilters } from "../../src/lib/collection-filters";
 import { GoalsRepository } from "../goals/repository";
 import { createDashboardSite, updateDashboardSite, deleteDashboardSite } from "./dashboard-sites";
 import { readJsonBody } from "../lib/json-body";
@@ -30,6 +31,7 @@ export type Ctx = {
   env: Env;
   sessionAnalytics: Analytics;
   user: SessionUser;
+  siteIdentityMode?: SiteIdentityMode;
 };
 
 async function resolveSiteContext(
@@ -169,7 +171,16 @@ export async function listSites(c: Ctx) {
   });
   return Response.json({
     sites: sites.map(({ domain }) => domain),
-    details: sites.map(({ domain, timezone }) => ({ domain, timezone })),
+    details: sites.map(({ domain, timezone, trackerId, collectionFilters }) => {
+      const filtered = hasCollectionFilters(collectionFilters);
+      const tracked = c.siteIdentityMode === "tracker_id";
+      if (filtered && tracked) {
+        return { domain, timezone, collectionFilters, snippetSiteId: trackerId };
+      }
+      if (filtered) return { domain, timezone, collectionFilters };
+      if (tracked) return { domain, timezone, snippetSiteId: trackerId };
+      return { domain, timezone };
+    }),
   });
 }
 
@@ -398,7 +409,7 @@ export async function savedFunnelList(c: Ctx, request: Request) {
   const { site } = paramsFromUrl(request.url);
   const siteCtx = await resolveSiteContext(c, site);
   if (siteCtx instanceof Response) return siteCtx;
-  const funnels = await new SavedFunnelsRepository(c.env.DB).list(siteCtx.domain);
+  const funnels = await new SavedFunnelsRepository(c.env.DB).list(siteCtx.siteKey);
   return Response.json({ funnels });
 }
 
@@ -428,13 +439,13 @@ export async function mutateSavedFunnel(c: Ctx, request: Request) {
   if (siteCtx instanceof Response) return siteCtx;
   const repository = new SavedFunnelsRepository(c.env.DB);
   if (body.intent === "create") {
-    const result = await repository.create(siteCtx.domain, body.name, body.steps);
+    const result = await repository.create(siteCtx.siteKey, body.name, body.steps);
     if (result === "duplicate") return badRequest("You already have a funnel with that name.");
     if (result === "limit") {
       return badRequest(`A site can have at most ${MAX_SAVED_FUNNELS_PER_SITE} saved funnels.`);
     }
   } else {
-    const deleted = await repository.delete(siteCtx.domain, body.name);
+    const deleted = await repository.delete(siteCtx.siteKey, body.name);
     if (!deleted) return Response.json({ error: "Funnel not found" }, { status: 404 });
   }
   return Response.json({ ok: true });
@@ -481,7 +492,7 @@ export function cardBreakdown(c: Ctx, r: Request, card: string) {
  */
 export const dashboardApi = new Hono<{
   Bindings: Env;
-  Variables: { ctx: Ctx };
+  Variables: { ctx: Ctx; siteIdentityMode: SiteIdentityMode };
 }>()
   .use("/api/dashboard/*", async (c, next) => {
     const user = await getSessionUser(c.req.raw, c.env);
@@ -491,6 +502,7 @@ export const dashboardApi = new Hono<{
       env: c.env,
       sessionAnalytics: sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
       user: auth.user,
+      siteIdentityMode: c.get("siteIdentityMode") ?? "domain",
     });
     await next();
   })

@@ -72,7 +72,7 @@ window.noomers?.track("purchase", { revenue: { amount: "19.99", currency: "EUR" 
 </script>
 ```
 
-Add `data-debug` to the script tag to log one line per pageview/event to the console: `sent`, `skipped: localhost|automated browser|noomers_ignore`, `dropped: bot|datacenter|client_hints|foreign_host` (the collector's drop reason), or `failed` with the HTTP status. With `data-debug` off, nothing is logged and requests are unchanged.
+Add `data-debug` to the script tag to log one line per pageview/event to the console: `sent`, `skipped: localhost|automated browser|noomers_ignore`, `dropped: bot|datacenter|client_hints|foreign_host|filtered` (the collector's drop reason), or `failed` with the HTTP status. With `data-debug` off, nothing is logged and requests are unchanged.
 
 ### Track Clicks
 

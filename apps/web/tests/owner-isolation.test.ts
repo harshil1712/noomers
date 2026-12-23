@@ -111,13 +111,23 @@ async function tableCounts(domain: string) {
   const site = await env.DB.prepare("SELECT COUNT(*) AS n FROM sites WHERE domain = ?")
     .bind(domain)
     .first<{ n: number }>();
+  // goals/custom_properties store the opaque site_key, not the domain; after
+  // deletion the key survives only on the tombstone row.
+  const key = await env.DB.prepare(
+    `SELECT COALESCE(
+              (SELECT site_key FROM sites WHERE domain = ?),
+              (SELECT site_key FROM site_tombstones WHERE domain = ? AND site_key IS NOT NULL)
+            ) AS site_key`,
+  )
+    .bind(domain, domain)
+    .first<{ site_key: string | null }>();
   const goals = await env.DB.prepare("SELECT COUNT(*) AS n FROM goals WHERE site_id = ?")
-    .bind(domain)
+    .bind(key?.site_key ?? domain)
     .first<{ n: number }>();
   const props = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM custom_properties WHERE site_id = ?",
   )
-    .bind(domain)
+    .bind(key?.site_key ?? domain)
     .first<{ n: number }>();
   const tombstones = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM site_tombstones WHERE domain = ?",

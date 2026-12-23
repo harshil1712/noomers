@@ -1,9 +1,15 @@
 import { useSyncExternalStore } from "react";
 import { dashboardApi, DashboardApiError } from "./dashboard-api";
+import type { CollectionFilters } from "./collection-filters";
 
 export interface SiteInfo {
   domain: string;
   timezone: string;
+  /** Public tracker id used in the snippet when the deployment onboards by
+   * tracker ID; absent under the default domain identity mode. */
+  snippetSiteId?: string;
+  /** Present only when at least one traffic-filter list is nonempty. */
+  collectionFilters?: CollectionFilters;
 }
 
 interface SitesState {

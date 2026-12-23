@@ -3,15 +3,21 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { readJsonBody } from "../lib/json-body";
 import { requireAPIKey } from "../api/auth";
-import { SitesRepository, siteResponse } from "../sites/repository";
+import { SitesRepository, siteResponse, type SiteIdentityMode } from "../sites/repository";
 import { validateTeamId, SINGLE_ORGANIZATION } from "../sites/team";
 import { deleteSite } from "../sites/service";
 import { GoalsRepository, type Goal, type GoalType } from "../goals/repository";
 import { CustomPropertiesRepository } from "../custom-properties/repository";
 
-type C = Context<{ Bindings: Env }>;
+type C = Context<{
+  Bindings: Env;
+  Variables: { siteIdentityMode?: SiteIdentityMode };
+}>;
 
-const sites = new Hono<{ Bindings: Env }>();
+const sites = new Hono<{
+  Bindings: Env;
+  Variables: { siteIdentityMode?: SiteIdentityMode };
+}>();
 
 const siteBody = z.strictObject({
   domain: z.string().optional(),
@@ -76,7 +82,7 @@ export async function createSite(c: C) {
     const input = await readJsonBody(c.req.raw, createSiteBody);
     if (input instanceof Response) return input;
     validateTeamId(input.team_id);
-    const site = await new SitesRepository(c.env.DB).create({
+    const site = await new SitesRepository(c.env.DB, c.get("siteIdentityMode") ?? "domain").create({
       domain: input.domain || "",
       ownerId: auth.ownerId,
       timezone: input.timezone,

@@ -71,9 +71,25 @@ After deploy, `tracker.js` is served from `https://app.<your-domain>/tracker.js`
 <script defer src="https://app.<your-domain>/tracker.js" data-site-id="example.com"></script>
 ```
 
+By default `data-site-id` is the site's registered domain (mode `domain`). A
+hosted deployment can instead onboard by the per-site public tracker ID:
+`createApp({ siteIdentityMode: "tracker_id" })` resolves `data-site-id` against
+`sites.tracker_id`, allows different owners to register the same domain, and
+scopes the dashboard snippet field (`snippetSiteId`) accordingly. The two
+modes are exclusive — never both.
+
+An optional `collectionGate` runs after validation and before visitor-salt
+lookup. Only an explicit `true` permits collection; a denial returns the same
+dropped pixel as a filtered visit, and an exception returns 503. Wrappers can
+call `handleCollectRequest` with a request-scoped gate; it registers ingest
+with `waitUntil` immediately. The `dashboard` option controls visible actions
+and local navigation destinations, not API authorization.
+
 Server-side tracking is available through `@noomers/tracker`'s server entry. Leave `SERVER_EVENTS_TOKEN` unset on shared installations: it grants trusted ingestion for every site.
 
 Custom events are one call away: `window.noomers?.track("signup", { props: { plan: "pro" } })` (optional `revenue`, too). `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. Elements tagged with `data-noomers-event="name"` send `name` when clicked. See the [tracker README](packages/tracker/README.md) for the queueing stub and `data-debug`. Visits from localhost are not counted; test on your registered domain or a subdomain of it. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.
+
+Owners can narrow future collection per site at **Settings → Sites → Traffic filters**. Allowed page hostnames are exact matches (`www.example.com` is distinct from `example.com`) and must be the registered site domain or one of its subdomains; leave the list empty for the default domain-plus-subdomains rule. Blocked referrer hostnames also block their dot-delimited subdomains, and referrals from the same host are ignored, with or without www. Both lists accept up to 15 canonical hostnames and affect only newly collected events. Server-tracker calls authenticated with `SERVER_EVENTS_TOKEN` bypass these filters.
 
 ## Local development
 

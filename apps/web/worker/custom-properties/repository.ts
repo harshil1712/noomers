@@ -17,10 +17,10 @@ export class CustomPropertiesRepository {
   async list(siteId: string): Promise<string[]> {
     const result = await this.database
       .prepare(
-        `SELECT property FROM custom_properties
-                 WHERE site_id = ?1 AND EXISTS
-                   (SELECT 1 FROM sites WHERE domain = ?1 AND owner_id = ?2)
-                 ORDER BY property ASC`,
+        `SELECT p.property FROM custom_properties p
+                 JOIN sites s ON p.site_id = s.site_key
+                 WHERE s.domain = ?1 AND s.owner_id = ?2
+                 ORDER BY p.property ASC`,
       )
       .bind(siteId, this.ownerId)
       .all<{ property: string }>();
@@ -33,10 +33,10 @@ export class CustomPropertiesRepository {
     const result = await this.database
       .prepare(
         `INSERT OR IGNORE INTO custom_properties (site_id, property)
-                 SELECT ?, ?
-                 WHERE EXISTS (SELECT 1 FROM sites WHERE domain = ? AND owner_id = ?)`,
+                 SELECT s.site_key, ? FROM sites s
+                 WHERE s.domain = ? AND s.owner_id = ?`,
       )
-      .bind(siteId, property, siteId, this.ownerId)
+      .bind(property, siteId, this.ownerId)
       .run();
     if (Number(result.meta.changes || 0) > 0) return true;
     if (!(await this.ownedSite(siteId))) return null;
@@ -48,8 +48,9 @@ export class CustomPropertiesRepository {
     const result = await this.database
       .prepare(
         `DELETE FROM custom_properties
-                 WHERE site_id = ?1 AND property = ?2 AND EXISTS
-                   (SELECT 1 FROM sites WHERE domain = ?1 AND owner_id = ?3)`,
+                 WHERE site_id =
+                   (SELECT site_key FROM sites WHERE domain = ?1 AND owner_id = ?3)
+                   AND property = ?2`,
       )
       .bind(siteId, property, this.ownerId)
       .run();

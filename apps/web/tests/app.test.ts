@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { describe, it, expect, beforeAll } from "vite-plus/test";
 import { createApp } from "../worker/app";
 import selfHosted from "../worker/index";
+import { defaultDashboard } from "../src/config";
 import { migrate, seedSite, signUp, userIdForEmail, verifyLatest, PASSWORD } from "./helpers";
 
 // The always-pass test secret accepts any token; "" exercises the missing-token path.
@@ -118,6 +119,39 @@ describe("worker", () => {
 
     expect(response.status).toBe(404);
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
+  });
+
+  it("/api/public-config reports the self-hosted dashboard defaults", async () => {
+    const r = await SELF.fetch("https://x/api/public-config");
+    const j = await r.json<{ dashboard: unknown }>();
+    expect(j.dashboard).toEqual(defaultDashboard);
+  });
+
+  it("OPTIONS /cache answers its CORS preflight with a day max-age", async () => {
+    const r = await SELF.fetch("https://x/cache", { method: "OPTIONS" });
+    expect(r.status).toBe(204);
+    expect(r.headers.get("access-control-allow-origin")).toBe("*");
+    expect(r.headers.get("access-control-allow-methods")).toBe("GET, OPTIONS");
+    expect(r.headers.get("access-control-allow-headers")).toContain("If-Modified-Since");
+    expect(r.headers.get("access-control-max-age")).toBe("86400");
+  });
+
+  it("a customized dashboard option is echoed verbatim in public-config", async () => {
+    const dashboard = {
+      signInPath: "/account/login",
+      addSitePath: "/account/setup",
+      siteCreationEnabled: false,
+      siteDeletionEnabled: false,
+      accountDeletionEnabled: false,
+      apiKeysEnabled: false,
+      siteIconsEnabled: false,
+    };
+    const app = createApp({ dashboard });
+    const r = await app.fetch(new Request("https://x/api/public-config"), env);
+    expect(r.status).toBe(200);
+    const j = await r.json<{ dashboard: unknown; signupEnabled: boolean }>();
+    expect(j.dashboard).toEqual(dashboard);
+    expect(j.signupEnabled).toBe(true);
   });
 });
 
