@@ -12,7 +12,7 @@ _noomers is sponsored by [Modem, your dev-team's auto-triage PM](https://modem.d
 - **Realtime** — a per-site `SiteEvents` Durable Object buffers canonical events and serves live realtime aggregates over WebSocket.
 - **Full history** — events go straight to [Cloudflare Basin](https://developers.cloudflare.com/basin/) (Pipelines → R2 → Iceberg → Basin SQL), so there is no fixed retention limit.
 - **Dashboard** — a Better Auth–gated SPA at `app.<domain>` for verified, unsuspended users, with owner-scoped stats, timeseries, realtime, goals you can add and remove, breakdown cards, and per-event property drill-downs. Page values ending in `*` match by prefix, like `/blog/*`.
-- **Funnels** — order-sensitive page/event funnels (2–8 steps) in the dashboard, with the same `/blog/*` page matching; a visitor counts toward a step only on the same UTC day and hostname as their earlier steps, and visitors who finish on a later day are not counted.
+- **Funnels** — order-sensitive page/event funnels (2–8 steps) in the dashboard that can be named and saved, with the same `/blog/*` page matching; a visitor counts toward a step only on the same UTC day and hostname as their earlier steps, and visitors who finish on a later day are not counted.
 - **Plausible-compatible APIs** — a subset of Plausible's Sites and Stats APIs, plus a data-shape-compatible event model and importer — **not** full parity.
 
 ## Architecture
@@ -73,7 +73,7 @@ After deploy, `tracker.js` is served from `https://app.<your-domain>/tracker.js`
 
 Server-side tracking is available through `@noomers/tracker`'s server entry. Leave `SERVER_EVENTS_TOKEN` unset on shared installations: it grants trusted ingestion for every site.
 
-Custom events are one call away: `noomers.track("signup", { props: { plan: "pro" } })` (optional `revenue`, too). `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. See the [tracker README](packages/tracker/README.md) for the queueing stub and `data-debug`. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.
+Custom events are one call away: `noomers.track("signup", { props: { plan: "pro" } })` (optional `revenue`, too). `tracker.js` records clicks on links to other hosts as `Outbound Link: Click` events with a `url` property (query string and fragment stripped); add `data-outbound="false"` to turn this off. Elements tagged with `data-noomers-event="name"` send `name` when clicked. See the [tracker README](packages/tracker/README.md) for the queueing stub and `data-debug`. Automated browsers (`navigator.webdriver`) are not tracked. To exclude your own visits, run `localStorage.noomers_ignore = "true"` in your browser console on your site.
 
 ## Local development
 

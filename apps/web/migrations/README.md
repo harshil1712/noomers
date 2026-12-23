@@ -21,6 +21,8 @@ Hand-maintained SQL, applied by Alchemy on deploy (see `alchemy.run.ts`).
   (`visitor_salts`).
 - `0009_site_ownership.sql` — nullable site ownership and owner/key-listing
   indexes; existing sites backfill only for one eligible admin.
+- `0010_saved_funnels.sql` — named funnel step lists (`saved_funnels`),
+  cascading with site deletion.
 
 Migrations are append-only: add the next numbered file and never edit or
 rename one that any deployment has applied.

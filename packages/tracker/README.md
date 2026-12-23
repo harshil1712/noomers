@@ -74,6 +74,16 @@ window.noomers?.track("purchase", { revenue: { amount: "19.99", currency: "EUR" 
 
 Add `data-debug` to the script tag to log one line per pageview/event to the console: `sent`, `skipped: localhost|automated browser|noomers_ignore`, `dropped: bot|datacenter|client_hints|foreign_host` (the collector's drop reason), or `failed` with the HTTP status. With `data-debug` off, nothing is logged and requests are unchanged.
 
+### Track Clicks
+
+Add `data-noomers-event` to any element and a click on it sends an event with that name:
+
+```html
+<button data-noomers-event="cta_click">Get started</button>
+```
+
+This works with both the script tag and the npm package without setup; it is always on. A click only shows someone tried — for signups and purchases, call `track()` after the action succeeds instead. Call `track()` directly if you need properties.
+
 ### Track Outbound Links
 
 Set `autoTrackOutboundLinks` to `true` to record an `Outbound Link: Click` event with a `url` property (query string and fragment stripped) when a visitor clicks a link to another host. It is off by default in the npm package; the `tracker.js` script tag enables it unless you add `data-outbound="false"`.

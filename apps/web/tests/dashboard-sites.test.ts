@@ -165,4 +165,24 @@ describe("/api/dashboard/sites mutations", () => {
       (await req(`${BASE}/gone-${crypto.randomUUID().slice(0, 8)}.dev`, "DELETE")).status,
     ).toBe(404);
   });
+
+  test("delete cascades to the site's saved funnels", async () => {
+    const domain = `cascade-${crypto.randomUUID().slice(0, 8)}.dev`;
+    await req(BASE, "POST", { domain });
+    const saved = await req("https://worker.test/api/dashboard/funnels", "POST", {
+      intent: "create",
+      site: domain,
+      name: "Signup",
+      steps: ["/", "signup"],
+    });
+    expect(saved.status).toBe(200);
+
+    const del = await req(`${BASE}/${domain}`, "DELETE");
+    expect(del.status).toBe(200);
+
+    const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM saved_funnels WHERE site_id = ?")
+      .bind(domain)
+      .first<{ n: number }>();
+    expect(row?.n).toBe(0);
+  });
 });

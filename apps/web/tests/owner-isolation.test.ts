@@ -735,4 +735,43 @@ describe("owner isolation", () => {
     expect(failed).toMatchObject({ deleted: true, purgeFailed: true });
     expect(stub.purge).toHaveBeenCalledTimes(2);
   });
+
+  test("saved funnels are owner-scoped: foreign list/create/delete 404 and same-name deletes stay local", async () => {
+    const funnelBody = (site: string, intent: string, extra: object = {}) =>
+      JSON.stringify({ intent, site, name: "shared-name", steps: ["/", "signup"], ...extra });
+    const postFunnels = (account: UserAccount, body: string) =>
+      SELF.fetch(`${ORIGIN}/api/dashboard/funnels`, {
+        method: "POST",
+        headers: { Cookie: account.cookie, "content-type": "application/json" },
+        body,
+      });
+
+    const aliceCreate = await postFunnels(alice, funnelBody(aliceSites[0], "create"));
+    expect(aliceCreate.status).toBe(200);
+
+    expect((await dash(`/api/dashboard/funnels?site=${aliceSites[0]}`, bob)).status).toBe(404);
+    expect((await postFunnels(bob, funnelBody(aliceSites[0], "create"))).status).toBe(404);
+    expect(
+      (
+        await postFunnels(
+          bob,
+          JSON.stringify({ intent: "delete", site: aliceSites[0], name: "shared-name" }),
+        )
+      ).status,
+    ).toBe(404);
+
+    // Bob can save and delete the same funnel name on his own site without touching Alice's.
+    const bobCreate = await postFunnels(bob, funnelBody(bobSite, "create"));
+    expect(bobCreate.status).toBe(200);
+    const bobDelete = await postFunnels(
+      bob,
+      JSON.stringify({ intent: "delete", site: bobSite, name: "shared-name" }),
+    );
+    expect(bobDelete.status).toBe(200);
+
+    const aliceList = await dash(`/api/dashboard/funnels?site=${aliceSites[0]}`, alice);
+    expect(await aliceList.json()).toEqual({
+      funnels: [{ name: "shared-name", steps: ["/", "signup"] }],
+    });
+  });
 });

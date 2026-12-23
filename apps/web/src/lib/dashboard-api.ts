@@ -70,7 +70,11 @@ export class DashboardApiError extends Error {
   }
 }
 
-async function request<T>(path: string, method: string, body?: Record<string, string>): Promise<T> {
+async function request<T>(
+  path: string,
+  method: string,
+  body?: Record<string, string | string[]>,
+): Promise<T> {
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "content-type": "application/json" };
@@ -84,7 +88,7 @@ async function request<T>(path: string, method: string, body?: Record<string, st
   return res.json() as Promise<T>;
 }
 
-function post<T>(path: string, body: Record<string, string>) {
+function post<T>(path: string, body: Record<string, string | string[]>) {
   return request<T>(path, "POST", body);
 }
 
@@ -162,6 +166,12 @@ export const dashboardApi = {
     get<{ keys: string[] }>(`${DASH}/prop-keys`, params(q, { event }), signal),
   breakdown: (card: BreakdownCard, q: DashboardQuery, signal?: AbortSignal) =>
     get<BreakdownResponse>(`${DASH}/${card}`, params(q), signal),
+  savedFunnels: (site: string, signal?: AbortSignal) =>
+    get<{ funnels: { name: string; steps: string[] }[] }>(`${DASH}/funnels`, { site }, signal),
+  saveFunnel: (site: string, name: string, steps: string[]) =>
+    post<{ ok: boolean }>(`${DASH}/funnels`, { intent: "create", site, name, steps }),
+  deleteFunnel: (site: string, name: string) =>
+    post<{ ok: boolean }>(`${DASH}/funnels`, { intent: "delete", site, name }),
   funnel: (q: DashboardQuery, steps: string[], signal?: AbortSignal) =>
     get<{ steps: { step: string; visitors: number }[] }>(
       `${DASH}/funnel`,

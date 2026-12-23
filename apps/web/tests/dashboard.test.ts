@@ -97,3 +97,129 @@ describe("/api/dashboard/* auth", () => {
     expect(await res.json()).toEqual(BASIN_UNCONFIGURED);
   });
 });
+
+describe("/api/dashboard/funnels", () => {
+  function postFunnels(body: unknown, cookieHeader = cookie) {
+    return SELF.fetch(`${BASE}/funnels`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  function listFunnels(site: string) {
+    return SELF.fetch(`${BASE}/funnels?site=${site}`, { headers: { Cookie: cookie } });
+  }
+
+  async function ownedSite() {
+    const domain = `f${crypto.randomUUID().slice(0, 8)}.dev`;
+    await seedSite(domain, { ownerId });
+    return domain;
+  }
+
+  test("unauthenticated → 401", async () => {
+    expect((await SELF.fetch(`${BASE}/funnels?site=x`)).status).toBe(401);
+    expect(
+      (await postFunnels({ intent: "create", site: "x", name: "n", steps: ["/", "a"] }, "")).status,
+    ).toBe(401);
+  });
+
+  test("save → list → delete round trip", async () => {
+    const domain = await ownedSite();
+    const steps = ["/", "signup"];
+    const created = await postFunnels({ intent: "create", site: domain, name: "Signup", steps });
+    expect(created.status).toBe(200);
+
+    const listed = await listFunnels(domain);
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toEqual({ funnels: [{ name: "Signup", steps }] });
+
+    const deleted = await postFunnels({ intent: "delete", site: domain, name: "Signup" });
+    expect(deleted.status).toBe(200);
+    expect(await (await listFunnels(domain)).json()).toEqual({ funnels: [] });
+
+    const missing = await postFunnels({ intent: "delete", site: domain, name: "Signup" });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: "Funnel not found" });
+  });
+
+  test("duplicate name → 400 and the original steps are kept", async () => {
+    const domain = await ownedSite();
+    await postFunnels({ intent: "create", site: domain, name: "Signup", steps: ["/", "signup"] });
+    const duplicate = await postFunnels({
+      intent: "create",
+      site: domain,
+      name: "Signup",
+      steps: ["/pricing", "purchase"],
+    });
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.json()).toEqual({ error: "You already have a funnel with that name." });
+    expect(await (await listFunnels(domain)).json()).toEqual({
+      funnels: [{ name: "Signup", steps: ["/", "signup"] }],
+    });
+  });
+
+  test("the 21st saved funnel → 400", async () => {
+    const domain = await ownedSite();
+    for (let i = 1; i <= 20; i++) {
+      const res = await postFunnels({
+        intent: "create",
+        site: domain,
+        name: `funnel-${i}`,
+        steps: ["/", `step${i}`],
+      });
+      expect(res.status).toBe(200);
+    }
+    const overflow = await postFunnels({
+      intent: "create",
+      site: domain,
+      name: "funnel-21",
+      steps: ["/", "step21"],
+    });
+    expect(overflow.status).toBe(400);
+    expect(await overflow.json()).toEqual({ error: "A site can have at most 20 saved funnels." });
+  });
+
+  test.each([
+    ["one step", { intent: "create", site: "", name: "n", steps: ["/"] }],
+    [
+      "nine steps",
+      {
+        intent: "create",
+        site: "",
+        name: "n",
+        steps: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+      },
+    ],
+    ["duplicate steps", { intent: "create", site: "", name: "n", steps: ["/", "/"] }],
+    ["blank name", { intent: "create", site: "", name: "  ", steps: ["/", "a"] }],
+    ["81-char name", { intent: "create", site: "", name: "n".repeat(81), steps: ["/", "a"] }],
+    [
+      "257-char step",
+      { intent: "create", site: "", name: "n", steps: ["/", `/${"p".repeat(256)}`] },
+    ],
+    ["unknown key", { intent: "create", site: "", name: "n", steps: ["/", "a"], extra: true }],
+  ])("invalid body: %s → 400", async (_label, body) => {
+    const domain = await ownedSite();
+    const res = await postFunnels({ ...(body as Record<string, unknown>), site: domain });
+    expect(res.status).toBe(400);
+  });
+
+  test("length errors are user-readable", async () => {
+    const domain = await ownedSite();
+    const longName = await postFunnels({
+      intent: "create",
+      site: domain,
+      name: "n".repeat(81),
+      steps: ["/", "a"],
+    });
+    expect(await longName.json()).toEqual({ error: "Funnel names can be at most 80 characters." });
+    const longStep = await postFunnels({
+      intent: "create",
+      site: domain,
+      name: "n",
+      steps: ["/", `/${"p".repeat(256)}`],
+    });
+    expect(await longStep.json()).toEqual({ error: "Steps can be at most 256 characters." });
+  });
+});

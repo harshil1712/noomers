@@ -302,4 +302,189 @@ describe("api", () => {
             expect(fetchCalls).toHaveLength(0);
         });
     });
+
+    describe("click tracking via data-noomers-event", () => {
+        afterEach(() => {
+            document.body.innerHTML = "";
+        });
+
+        function initClicks(autoTrackOutboundLinks?: boolean) {
+            noomers.init({
+                siteId: "test-id",
+                reportOnLocalhost: true,
+                reporterUrl: "https://example.com/collect",
+                autoTrackPageviews: false,
+                autoTrackOutboundLinks,
+            });
+        }
+
+        function sentEvents() {
+            return fetchCalls.map(
+                ([, init]) => new URLSearchParams(String(init?.body)),
+            );
+        }
+
+        function tagged(html: string) {
+            const wrapper = document.createElement("div");
+            wrapper.innerHTML = html;
+            document.body.appendChild(wrapper);
+            return wrapper;
+        }
+
+        test("clicking a nested child sends the event name", () => {
+            initClicks();
+            tagged(
+                `<button data-noomers-event="cta_click"><span>go</span></button>`,
+            );
+
+            document.querySelector("span")!.click();
+
+            const events = sentEvents();
+            expect(events).toHaveLength(1);
+            expect(events[0].get("en")).toBe("cta_click");
+        });
+
+        test("nested tagged elements send only the innermost", () => {
+            initClicks();
+            tagged(
+                `<div data-noomers-event="outer"><button data-noomers-event="inner"><span>x</span></button></div>`,
+            );
+
+            document.querySelector("span")!.click();
+
+            const events = sentEvents();
+            expect(events).toHaveLength(1);
+            expect(events[0].get("en")).toBe("inner");
+        });
+
+        test("disabled button sends nothing", () => {
+            initClicks();
+            tagged(
+                `<button data-noomers-event="cta_click" disabled><span>go</span></button>`,
+            );
+
+            document
+                .querySelector("span")!
+                .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+            expect(fetchCalls).toHaveLength(0);
+        });
+
+        test("label wrapping a checkbox sends exactly one event", () => {
+            initClicks();
+            tagged(
+                `<label data-noomers-event="consent"><input type="checkbox" />agree</label>`,
+            );
+            const label = document.querySelector("label")!;
+            if (label.control == null) {
+                throw new Error("DOM env does not implement label.control");
+            }
+
+            label.click();
+
+            const events = sentEvents();
+            expect(events).toHaveLength(1);
+            expect(events[0].get("en")).toBe("consent");
+        });
+
+        test("clicking inside the control of a tagged label sends exactly one event", () => {
+            initClicks();
+            tagged(
+                `<label data-noomers-event="agree"><button type="button" role="checkbox"><span>box</span></button> Agree</label>`,
+            );
+
+            document.querySelector("span")!.click();
+
+            const events = sentEvents();
+            expect(events).toHaveLength(1);
+            expect(events[0].get("en")).toBe("agree");
+        });
+
+        test("capture phase survives stopPropagation and navigation", () => {
+            initClicks();
+            const before = location.pathname;
+            tagged(`<button data-noomers-event="cta_click">go</button>`);
+            const button = document.querySelector("button")!;
+            button.addEventListener("click", (event) => {
+                event.stopPropagation();
+                history.pushState({}, "", "/after");
+            });
+
+            try {
+                button.click();
+
+                const events = sentEvents();
+                expect(events).toHaveLength(1);
+                expect(events[0].get("en")).toBe("cta_click");
+                expect(events[0].get("p")).toBe(before);
+            } finally {
+                history.pushState({}, "", before);
+            }
+        });
+
+        test("auxclick middle on a tagged link sends one, on a button none", () => {
+            initClicks();
+            tagged(
+                `<a href="/x" data-noomers-event="link_click">l</a><button data-noomers-event="btn_click">b</button>`,
+            );
+            const anchor = document.querySelector("a")!;
+            anchor.addEventListener("click", (event) => event.preventDefault());
+            const button = document.querySelector("button")!;
+
+            button.dispatchEvent(
+                new MouseEvent("auxclick", { bubbles: true, button: 1 }),
+            );
+            expect(fetchCalls).toHaveLength(0);
+
+            anchor.dispatchEvent(
+                new MouseEvent("auxclick", { bubbles: true, button: 1 }),
+            );
+            const events = sentEvents();
+            expect(events).toHaveLength(1);
+            expect(events[0].get("en")).toBe("link_click");
+        });
+
+        test("tagged outbound link sends both events", () => {
+            initClicks(true);
+            const anchor = document.createElement("a");
+            anchor.href = "https://other.example/path";
+            anchor.setAttribute("data-noomers-event", "cta_click");
+            anchor.textContent = "go";
+            anchor.addEventListener("click", (event) => event.preventDefault());
+            document.body.appendChild(anchor);
+
+            anchor.click();
+
+            const names = sentEvents().map((params) => params.get("en"));
+            expect(names).toContain("cta_click");
+            expect(names).toContain("Outbound Link: Click");
+        });
+
+        test("empty name warns and sends nothing", async () => {
+            initClicks();
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            tagged(`<button data-noomers-event="">go</button>`);
+
+            document.querySelector("button")!.click();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(fetchCalls).toHaveLength(0);
+            expect(warn).toHaveBeenCalledWith(
+                "[noomers]",
+                "Event name must be between 1 and 64 characters.",
+            );
+            warn.mockRestore();
+        });
+
+        test("nothing after cleanup", () => {
+            initClicks();
+            noomers.cleanup();
+            fetchCalls = [];
+            tagged(`<button data-noomers-event="cta_click">go</button>`);
+
+            document.querySelector("button")!.click();
+
+            expect(fetchCalls).toHaveLength(0);
+        });
+    });
 });
