@@ -237,6 +237,8 @@ export const Web = Cloudflare.Website.Vite(
           "/api/*",
           "/collect",
           "/realtime/*",
+          "/mcp",
+          "/.well-known/*",
           // Cloudflare `*` crosses `/`, so "/*.js" would also swallow
           // /assets/*.js (the SPA bundle) — exclude it; the Hono
           // catch-all below still falls back to assets if it slips.
@@ -252,7 +254,7 @@ export const Web = Cloudflare.Website.Vite(
         SITE_EVENTS: Cloudflare.DurableObject("SiteEvents"),
         ...basinEnv,
         EMAIL: Cloudflare.Email.SendEmail("email"),
-        // Auth-endpoint throttle (per-IP) and /api/v1 API calls (per-owner).
+        // Auth-endpoint throttle (per-IP) and /api/v1 + /mcp calls (per-owner).
         RATE_LIMITER: Cloudflare.RateLimit("RATE_LIMITER", {
           namespaceId: 1002,
           simple: { limit: 60, period: 60 },

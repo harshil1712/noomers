@@ -29,7 +29,7 @@ site visitor ──GET/POST /collect──▶ apps/web worker (Hono)
                           Basin SQL  ←── /api/v1/query + /api/dashboard/*
 ```
 
-`apps/web` serves the SPA and every worker route (`/api/*`, `/collect`, `/:script`, `/realtime/:siteId`, `/favicon`, `/cache`). `packages/tracker` builds the loader/module/server tracker bundles. `packages/brand` holds shared logo/tokens/fonts. `alchemy.run.ts` owns all infrastructure.
+`apps/web` serves the SPA and every worker route (`/api/*`, `/collect`, `/:script`, `/realtime/:siteId`, `/mcp`, `/favicon`, `/cache`). `packages/tracker` builds the loader/module/server tracker bundles. `packages/brand` holds shared logo/tokens/fonts. `alchemy.run.ts` owns all infrastructure.
 
 ## Getting started (self-host)
 
@@ -62,6 +62,16 @@ Registration is controlled by the deployer. By default (`SIGNUP_DISABLED` unset)
 `BETTER_AUTH_SECRET`, the Basin SQL/Catalog tokens, `CF_ACCOUNT_ID`, and `R2_SQL_BUCKET` are minted or derived by `alchemy.run.ts` — they are not hand-managed secrets.
 
 The Plausible APIs authenticate with `Authorization: Bearer <key>`. Manage keys in the dashboard at **Settings → API keys**: a Read-only key authorizes analytics queries (`POST /api/v1/query`, `POST /api/v1/funnel`, `GET /api/v1/event-props`, `GET /api/v1/realtime`) and read-only Sites API endpoints (sites, teams, goals, custom properties, saved funnels at `GET /api/v1/sites/funnels`), while a Full-access key also authorizes creating, updating and deleting sites, goals and custom properties. API calls are rate-limited per owner to 60 requests per minute — over the limit returns `429` with `Retry-After`.
+
+## Connect an AI agent
+
+Point your agent at `https://app.<your-domain>/mcp` with an API key — a Read-only key is recommended:
+
+```bash
+claude mcp add --transport http noomers https://app.<your-domain>/mcp --header "Authorization: Bearer <key>"
+```
+
+A Read-only key gets tools to list sites, check tracker installation, query stats, run funnels, and list goals, saved funnels and event properties. A Full-access key additionally gets tools to create sites and goals. No tool updates or deletes anything. Web assistants that require OAuth are not supported yet — use an API key.
 
 ## Using the tracker
 

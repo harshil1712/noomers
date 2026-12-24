@@ -19,7 +19,7 @@ import timezone from "dayjs/plugin/timezone";
 dayjs.extend(utc);
 dayjs.extend(timezone);
 
-const METRICS = [
+export const METRICS = [
   "visitors",
   "visits",
   "pageviews",
@@ -146,8 +146,8 @@ const ROOT_KEYS = [
   "include",
   "pagination",
 ] as const;
-const FILTER_OPERATORS = ["is", "is_not", "contains", "contains_not"] as const;
-const DATE_RANGE_PRESETS = [
+export const FILTER_OPERATORS = ["is", "is_not", "contains", "contains_not"] as const;
+export const DATE_RANGE_PRESETS = [
   "day",
   "24h",
   "7d",
@@ -160,22 +160,25 @@ const DATE_RANGE_PRESETS = [
   "year",
   "all",
 ] as const;
-const SUPPORTED_DIMENSIONS = [
+export const SUPPORTED_DIMENSIONS = [
   ...Object.keys(SCALAR_DIMENSIONS),
   ...TIME_DIMENSIONS,
   ...Object.keys(VISIT_DIMENSIONS),
   "event:goal",
   "event:props:<key>",
 ];
-const SUPPORTED_FILTER_DIMENSIONS = [
+export const SUPPORTED_FILTER_DIMENSIONS = [
   ...Object.keys(SCALAR_DIMENSIONS),
   ...Object.keys(VISIT_FILTER_DIMENSIONS),
   "event:goal",
+] as [
+  ScalarDimension | VisitFilterDimension | "event:goal",
+  ...(ScalarDimension | VisitFilterDimension | "event:goal")[],
 ];
-const SUPPORTED_FUNNEL_FILTER_DIMENSIONS = [
+export const SUPPORTED_FUNNEL_FILTER_DIMENSIONS = [
   ...Object.keys(SCALAR_DIMENSIONS),
   ...Object.keys(VISIT_FILTER_DIMENSIONS),
-];
+] as [ScalarDimension | VisitFilterDimension, ...(ScalarDimension | VisitFilterDimension)[]];
 
 export function echoValue(value: unknown): string {
   const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));

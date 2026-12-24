@@ -257,6 +257,13 @@ export async function createGoal(
 
 export interface StatsQueryInput {
   site_id?: unknown;
+  metrics?: readonly string[];
+  date_range?: string | readonly string[];
+  dimensions?: readonly string[];
+  filters?: readonly (readonly [string, string, readonly string[]])[];
+  order_by?: readonly (readonly [string, string])[];
+  include?: { imports?: boolean; time_labels?: boolean; total_rows?: boolean };
+  pagination?: { limit?: number; offset?: number };
 }
 
 export async function runStatsQuery(ctx: OperationContext, input: StatsQueryInput) {

@@ -11,6 +11,7 @@ import { handleRealtimeRoute } from "./routes/realtime";
 import { handleTrackerScript } from "./routes/scripts";
 import { handleFavicon } from "./routes/favicon";
 import { sitesApi } from "./routes/v1-sites";
+import { handleMcp } from "./routes/mcp";
 import {
   getMethodNotAllowed,
   handleEventProps,
@@ -60,7 +61,11 @@ export function createApp(options: AppOptions = {}) {
     await requestId({ limitLength: 0 })(c, next);
     const id = c.get("requestId");
     if (id) c.header("X-Request-Id", id);
-    if (c.req.path.startsWith("/api/dashboard/") || c.req.path.startsWith("/api/v1/")) {
+    if (
+      c.req.path.startsWith("/api/dashboard/") ||
+      c.req.path.startsWith("/api/v1/") ||
+      c.req.path === "/mcp"
+    ) {
       c.header("Cache-Control", "no-store");
     }
   });
@@ -133,6 +138,16 @@ export function createApp(options: AppOptions = {}) {
   // --- Plausible Sites API (v1) ----------------------------------------------
   app.route("/", sitesApi);
 
+  // --- MCP -------------------------------------------------------------------
+  app.all("/mcp", (c) =>
+    handleMcp(
+      c.req.raw,
+      c.env,
+      sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
+      c.get("siteIdentityMode"),
+    ),
+  );
+
   // --- Tracker scripts --------------------------------------------------------
   app.get("/:script{[^/]+\\.js$}", (c) =>
     handleTrackerScript(c.req.raw, c.env, c.req.param("script")),
@@ -178,6 +193,8 @@ export function createApp(options: AppOptions = {}) {
   if (options.additionalRoutes) app.route("/", options.additionalRoutes);
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+  // MCP discovery endpoints are not served — plain JSON 404, never the SPA.
+  app.all("/.well-known/*", (c) => c.json({ error: "not found" }, 404));
 
   // Fallback: anything worker-routed but unmatched (e.g. a /*.js slip through
   // runWorkerFirst, or a static file) goes to assets — the SPA/asset layer,
