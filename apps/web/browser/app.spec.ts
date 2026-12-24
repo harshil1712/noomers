@@ -890,20 +890,22 @@ test("a signed-out visitor detours through sign-in and returns to /connect", asy
   ).toBeVisible();
 });
 
-test("an unsafe sign-in next parameter is ignored", async ({ page }) => {
-  await serveApp(page, false);
-  await page.route("**/api/auth/sign-in/email", async (route) => {
-    await page.unroute("**/api/auth/get-session");
-    await page.route("**/api/auth/get-session", (r) => r.fulfill({ json: owner }));
-    return route.fulfill({ json: owner });
+for (const next of ["//evil.example", "1"]) {
+  test(`an unsafe sign-in next parameter is ignored: ${next}`, async ({ page }) => {
+    await serveApp(page, false);
+    await page.route("**/api/auth/sign-in/email", async (route) => {
+      await page.unroute("**/api/auth/get-session");
+      await page.route("**/api/auth/get-session", (r) => r.fulfill({ json: owner }));
+      return route.fulfill({ json: owner });
+    });
+    await page.goto("/sign-in?next=" + encodeURIComponent(next));
+    // The search validator drops it — the app never offers the next hop.
+    await page.getByLabel("Email", { exact: false }).fill(owner.user.email);
+    await page.locator('input[autocomplete="current-password"]').fill("fixture-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
   });
-  await page.goto("/sign-in?next=" + encodeURIComponent("//evil.example"));
-  // The search validator drops it — the app never offers the next hop.
-  await page.getByLabel("Email", { exact: false }).fill(owner.user.email);
-  await page.locator('input[autocomplete="current-password"]').fill("fixture-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).toHaveURL(/\/dashboard$/);
-});
+}
 
 test("settings shows and revokes connected apps, hiding them when unsupported", async ({
   page,

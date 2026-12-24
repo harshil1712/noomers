@@ -68,8 +68,8 @@ The Plausible APIs authenticate with `Authorization: Bearer <key>`. Manage keys 
 Web assistants (ChatGPT, Claude) can sign in with your noomers account: paste
 `https://app.<your-domain>/mcp` into the assistant's connector settings, sign
 in, and approve access on the consent page — read-only by default, with an
-optional checkbox for write access. Revoke anytime in Settings → API keys →
-Connected apps.
+optional checkbox to let it create sites and goals. Revoke anytime in Settings → API keys →
+Connected apps; it can take a minute or two to apply everywhere.
 
 CLI agents and other API-key clients point at the same URL with a bearer key —
 a Read-only key is recommended:

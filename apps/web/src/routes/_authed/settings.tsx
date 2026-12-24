@@ -853,7 +853,8 @@ function ConnectedAppsSection() {
   const revoke = async (app: ConnectedApp) => {
     try {
       await dashboardApi.revokeConnectedApp(app.id);
-      setNonce((n) => n + 1);
+      // Not refetched: KV can still list a grant right after it is revoked.
+      setApps((current) => current?.filter((a) => a.id !== app.id) ?? null);
       toast.success("Connected app revoked", shortName(app.client_name));
     } catch (err) {
       toast.error(
@@ -870,7 +871,7 @@ function ConnectedAppsSection() {
   return (
     <SettingsSection
       title="Connected apps"
-      description="AI assistants you signed in to through noomers OAuth. Revoking stops their access immediately."
+      description="AI assistants you've allowed to use your account. Revoking access can take a minute or two to apply everywhere."
     >
       {forbidden ? (
         <Text variant="secondary" size="sm">
@@ -912,14 +913,14 @@ function ConnectedAppsSection() {
                 </Text>
               )}
               <Badge variant={app.access === "write" ? "primary" : "secondary"}>
-                {app.access === "write" ? "Read & write" : "Read-only"}
+                {app.access === "write" ? "Read and create" : "Read-only"}
               </Badge>
               <Text variant="secondary" size="sm">
                 Connected {new Date(app.created_at).toLocaleDateString()}
               </Text>
               <ConfirmDialog
                 title={`Revoke ${shortName(app.client_name)}?`}
-                description="This app loses access to your account immediately. This can't be undone."
+                description="This app loses access to your account within a minute or two. To use it again, connect it again."
                 confirmLabel="Revoke access"
                 variant="destructive"
                 onConfirm={() => revoke(app)}

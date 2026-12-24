@@ -591,11 +591,8 @@ describe("grants, revocation and token isolation", () => {
     const sessionA = await sessionCookie(emailA);
     const sessionB = await sessionCookie(emailB);
 
-    const grantA = await authorize({ session: sessionA, write: false });
+    await authorize({ session: sessionA, write: false });
     const grantB = await authorize({ session: sessionB, write: false });
-    const tokenA = await (
-      await exchangeCode({ code: grantA.code, verifier: grantA.verifier })
-    ).json<{ access_token: string }>();
     const tokenB = await (
       await exchangeCode({ code: grantB.code, verifier: grantB.verifier })
     ).json<{ access_token: string }>();
@@ -650,7 +647,6 @@ describe("grants, revocation and token isolation", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     });
     expect(bDead.status).toBe(401);
-    void tokenA;
   });
 
   test("a suspended user's token is rejected", async () => {
