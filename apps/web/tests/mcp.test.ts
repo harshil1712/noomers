@@ -9,10 +9,9 @@ import { handleMcp } from "../worker/routes/mcp";
 import { migrate, seedApiKey, seedSite, seedUser } from "./helpers";
 
 const ORIGIN = "https://worker.test";
-const MCP_URL = `${ORIGIN}/mcp`;
 const CONFIGURED_ORIGIN = "http://localhost:8787"; // BETTER_AUTH_URL in vitest.wrangler.jsonc
-
-const clients: Client[] = [];
+// OAuth discovery binds the issuer to BETTER_AUTH_URL, so MCP requests use it.
+const MCP_URL = `${CONFIGURED_ORIGIN}/mcp`;
 
 interface Actor {
   ownerId: string;
@@ -65,7 +64,6 @@ async function connect(
       : undefined,
   );
   await client.connect(transport);
-  clients.push(client);
   return client;
 }
 
@@ -107,21 +105,33 @@ beforeAll(async () => {
   await seedSite("foreign.example", { ownerId: foreign });
 });
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
-  // Deliberately not client.close(): aborting the transport's open SSE GET in
-  // the same isolate raises an unhandled AbortError. Nothing to clean up since
-  // every request is stateless and goes through SELF.fetch / handleMcp.
-  clients.splice(0);
+  // Deliberately not client.close(): after `notifications/initialized` gets
+  // its 202, StreamableHTTPClientTransport._send fires _startOrAuthSse() —
+  // a background GET /mcp on the transport's AbortController — without
+  // awaiting it. The server answers that GET 405 promptly, but close() aborts
+  // the controller while the GET is still in flight in the same isolate and
+  // the in-flight fetch's rejection surfaces as an unhandled AbortError.
+  // Nothing needs cleanup: every request is stateless via SELF.fetch/handleMcp.
 });
 
 describe("HTTP surface", () => {
-  test.each([
-    ["no key", null],
-    ["an unknown key", "nmr_doesnotexist"],
-  ])("401 with WWW-Authenticate for %s", async (_label, key) => {
-    const res = await rawMcpRequest({ key });
+  test("no key → 401 with the OAuth Bearer challenge", async () => {
+    const res = await rawMcpRequest({ key: null });
+    expect(res.status).toBe(401);
+    const challenge = res.headers.get("WWW-Authenticate") ?? "";
+    expect(challenge).toContain("Bearer");
+    expect(challenge).toContain(
+      `resource_metadata="${CONFIGURED_ORIGIN}/.well-known/oauth-protected-resource/mcp"`,
+    );
+    expect(challenge).toContain('scope="noomers:read"');
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  test("an unknown nmr_ key → 401 on the API-key path", async () => {
+    const res = await rawMcpRequest({ key: "nmr_doesnotexist" });
     expect(res.status).toBe(401);
     expect(res.headers.get("WWW-Authenticate")).toBe("Bearer");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
@@ -139,6 +149,16 @@ describe("HTTP surface", () => {
     const res = await rawMcpRequest({ key });
     expect(res.status).toBe(401);
     expect(res.headers.get("WWW-Authenticate")).toBe("Bearer");
+  });
+
+  test("GET /mcp → 405", async () => {
+    const res = await SELF.fetch(
+      new Request(MCP_URL, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${(await freshActor()).stats}` },
+      }),
+    );
+    expect(res.status).toBe(405);
   });
 
   test("/api/v1 does not gain WWW-Authenticate", async () => {

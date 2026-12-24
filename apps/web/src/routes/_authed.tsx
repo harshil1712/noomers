@@ -3,11 +3,12 @@ import { useEffect, useRef } from "react";
 import { Button, Loader } from "@cloudflare/kumo";
 import { authClient, useSession } from "../lib/auth-client";
 import { loadPublicConfig } from "../lib/public-config";
+import { safeConnectNext } from "../lib/safe-next";
 import { syncSitesUser } from "../lib/use-sites";
 import AppShell from "../components/app-shell";
 
 export const Route = createFileRoute("/_authed")({
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     const { data: session, error } = await authClient.getSession();
     if (!session?.user) {
       // A transient transport/5xx failure must not be read as signed out —
@@ -22,7 +23,8 @@ export const Route = createFileRoute("/_authed")({
       if (dashboard.signInPath !== "/sign-in") {
         throw redirect({ href: dashboard.signInPath, reloadDocument: true });
       }
-      throw redirect({ to: "/sign-in", search: { notice: undefined } });
+      const next = safeConnectNext(location.href);
+      throw redirect({ to: "/sign-in", search: { notice: undefined, next } });
     }
     // Seed the session atom from the verified route session so a failed mount
     // refetch cannot blank out an already-authenticated render.

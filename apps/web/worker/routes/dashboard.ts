@@ -20,6 +20,7 @@ import { createDashboardSite, updateDashboardSite, deleteDashboardSite } from ".
 import { readJsonBody } from "../lib/json-body";
 import { MAX_SAVED_FUNNELS_PER_SITE, SavedFunnelsRepository } from "../saved-funnels/repository";
 import { listApiKeys, createApiKey, revokeApiKey } from "./dashboard-api-keys";
+import { listConnectedApps, oauthDecision, oauthRequest, revokeConnectedApp } from "../oauth";
 
 const PAGE_SIZE = 10;
 
@@ -517,5 +518,12 @@ export const dashboardApi = new Hono<{
   .get("/api/dashboard/api-keys", (c) => listApiKeys(c.get("ctx")))
   .post("/api/dashboard/api-keys", (c) => createApiKey(c.get("ctx"), c.req.raw))
   .delete("/api/dashboard/api-keys/:id", (c) => revokeApiKey(c.get("ctx"), c.req.param("id")))
+  // MCP web-assistant OAuth consent + connected-app management.
+  .get("/api/dashboard/oauth/request", (c) => oauthRequest(c.get("ctx"), c.req.raw))
+  .post("/api/dashboard/oauth/decision", (c) => oauthDecision(c.get("ctx"), c.req.raw))
+  .get("/api/dashboard/connected-apps", (c) => listConnectedApps(c.get("ctx")))
+  .delete("/api/dashboard/connected-apps/:id", (c) =>
+    revokeConnectedApp(c.get("ctx"), c.req.param("id")),
+  )
   // Single dynamic card route — after the explicit routes above.
   .get("/api/dashboard/:card", (c) => cardBreakdown(c.get("ctx"), c.req.raw, c.req.param("card")));

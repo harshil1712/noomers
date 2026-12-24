@@ -65,13 +65,20 @@ The Plausible APIs authenticate with `Authorization: Bearer <key>`. Manage keys 
 
 ## Connect an AI agent
 
-Point your agent at `https://app.<your-domain>/mcp` with an API key — a Read-only key is recommended:
+Web assistants (ChatGPT, Claude) can sign in with your noomers account: paste
+`https://app.<your-domain>/mcp` into the assistant's connector settings, sign
+in, and approve access on the consent page — read-only by default, with an
+optional checkbox for write access. Revoke anytime in Settings → API keys →
+Connected apps.
+
+CLI agents and other API-key clients point at the same URL with a bearer key —
+a Read-only key is recommended:
 
 ```bash
 claude mcp add --transport http noomers https://app.<your-domain>/mcp --header "Authorization: Bearer <key>"
 ```
 
-A Read-only key gets tools to list sites, check tracker installation, query stats, run funnels, and list goals, saved funnels and event properties. A Full-access key additionally gets tools to create sites and goals. No tool updates or deletes anything. Web assistants that require OAuth are not supported yet — use an API key.
+A Read-only key or a read-only OAuth grant gets tools to list sites, check tracker installation, query stats, run funnels, and list goals, saved funnels and event properties. A Full-access key (or a grant where you allowed write access) additionally gets tools to create sites and goals. No tool updates or deletes anything.
 
 ## Using the tracker
 

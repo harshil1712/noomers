@@ -34,6 +34,11 @@ const DB = Cloudflare.D1.Database(`${PROJECT.name}-db`, {
   migrations: "./apps/web/migrations",
 }).pipe(Alchemy.RemovalPolicy.retain(isProd));
 
+// KV for MCP OAuth grants, tokens and consent handles (/oauth/*, /mcp sign-in).
+const OAUTH_KV = Cloudflare.KV.Namespace(`${PROJECT.name}-oauth`, {
+  title: `${PROJECT.name}-oauth${nameSuffix}`,
+});
+
 // Basin resources are skipped in local dev: the dev R2 bucket is a
 // virtual local `dev:<uuid>` name, and durable history needs a deployed stage.
 // PR previews empty their bucket on destroy (the catalog leaves Iceberg
@@ -215,7 +220,8 @@ export const Web = Cloudflare.Website.Vite(
       // don't list it. If you lower the date below 2026-08-04, add
       // `flags: ["nodejs_compat"]` back (better-auth + node:crypto need it).
       dev: { port: 1338, strictPort: true },
-      compatibility: { date: "2026-10-01" },
+      // SSRF protection for outbound OAuth client metadata fetches.
+      compatibility: { date: "2026-10-01", flags: ["global_fetch_strictly_public"] },
       // Workers Observability: console.* logs only. Invocation logs store
       // request headers (raw client IPs, full user-agents) and fetch-handler
       // trace spans store `user_agent.original` — both violate the privacy
@@ -238,6 +244,7 @@ export const Web = Cloudflare.Website.Vite(
           "/collect",
           "/realtime/*",
           "/mcp",
+          "/oauth/*",
           "/.well-known/*",
           // Cloudflare `*` crosses `/`, so "/*.js" would also swallow
           // /assets/*.js (the SPA bundle) — exclude it; the Hono
@@ -251,6 +258,7 @@ export const Web = Cloudflare.Website.Vite(
       env: {
         PUBLIC_APP_URL: APP_URL,
         DB,
+        OAUTH_KV,
         SITE_EVENTS: Cloudflare.DurableObject("SiteEvents"),
         ...basinEnv,
         EMAIL: Cloudflare.Email.SendEmail("email"),

@@ -4,6 +4,16 @@ function invalidKey() {
   return Response.json({ error: "Invalid API key" }, { status: 401 });
 }
 
+/** Per-owner throttle shared by API-key and OAuth /mcp calls. */
+export async function checkApiRateLimit(env: Env, ownerId: string): Promise<Response | null> {
+  const { success } = await env.RATE_LIMITER.limit({ key: `api:${ownerId}` });
+  if (success) return null;
+  return Response.json(
+    { error: "Rate limit exceeded. Try again in a minute." },
+    { status: 429, headers: { "Retry-After": "60" } },
+  );
+}
+
 /**
  * Bearer-token gate for the Plausible-compatible APIs.
  *
@@ -33,13 +43,8 @@ export async function requireAPIKey(
     );
   }
 
-  const { success } = await env.RATE_LIMITER.limit({ key: `api:${row.ownerId}` });
-  if (!success) {
-    return Response.json(
-      { error: "Rate limit exceeded. Try again in a minute." },
-      { status: 429, headers: { "Retry-After": "60" } },
-    );
-  }
+  const limited = await checkApiRateLimit(env, row.ownerId);
+  if (limited) return limited;
 
   await repository.touch(row.id);
   return { ownerId: row.ownerId, scope: row.scope };

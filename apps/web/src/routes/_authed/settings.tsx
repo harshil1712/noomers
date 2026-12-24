@@ -24,7 +24,12 @@ import { PasswordInput } from "../../components/password-input";
 import { SensitiveInput } from "@cloudflare/kumo";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FormError } from "../../components/form-error";
-import { dashboardApi, DashboardApiError, type ApiKey } from "../../lib/dashboard-api";
+import {
+  dashboardApi,
+  DashboardApiError,
+  type ApiKey,
+  type ConnectedApp,
+} from "../../lib/dashboard-api";
 import { usePublicConfig } from "../../lib/public-config";
 import { refreshSites, useSites as useSharedSites, type SiteInfo } from "../../lib/use-sites";
 import { normalizeCollectionFilters } from "../../lib/collection-filters";
@@ -91,7 +96,10 @@ function Settings() {
       {section === "sites" ? (
         <SitesSettings />
       ) : section === "keys" ? (
-        <ApiKeysSection />
+        <>
+          <ApiKeysSection />
+          <ConnectedAppsSection />
+        </>
       ) : (
         <AccountSettings />
       )}
@@ -812,6 +820,118 @@ function ApiKeysSection() {
             </form>
           )}
         </>
+      )}
+    </SettingsSection>
+  );
+}
+
+function ConnectedAppsSection() {
+  const [apps, setApps] = useState<ConnectedApp[] | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await dashboardApi.connectedApps();
+        if (!cancelled) setApps(r.connected_apps);
+      } catch (e) {
+        if (cancelled) return;
+        if (e instanceof DashboardApiError && e.status === 404) setUnavailable(true);
+        else if (e instanceof DashboardApiError && e.status === 403) setForbidden(true);
+        else setError("Couldn't load connected apps.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [nonce]);
+
+  const revoke = async (app: ConnectedApp) => {
+    try {
+      await dashboardApi.revokeConnectedApp(app.id);
+      setNonce((n) => n + 1);
+      toast.success("Connected app revoked", shortName(app.client_name));
+    } catch (err) {
+      toast.error(
+        "Couldn't revoke the connected app",
+        err instanceof Error ? err.message : undefined,
+      );
+      return false;
+    }
+  };
+
+  // No OAuth support bound — hide the section entirely.
+  if (unavailable) return null;
+
+  return (
+    <SettingsSection
+      title="Connected apps"
+      description="AI assistants you signed in to through noomers OAuth. Revoking stops their access immediately."
+    >
+      {forbidden ? (
+        <Text variant="secondary" size="sm">
+          This account can't manage connected apps.
+        </Text>
+      ) : error ? (
+        <Banner
+          variant="error"
+          title={error}
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setError(null);
+                setNonce((n) => n + 1);
+              }}
+            >
+              Retry
+            </Button>
+          }
+        />
+      ) : apps === null ? (
+        <Loader size="sm" aria-label="Loading connected apps" />
+      ) : apps.length === 0 ? (
+        <Text variant="secondary" size="sm">
+          No connected apps yet.
+        </Text>
+      ) : (
+        <ul className="flex flex-col gap-4">
+          {apps.map((app) => (
+            <li
+              key={app.id}
+              className="flex min-w-0 flex-wrap items-end gap-3 border-b border-kumo-line pb-4 last:border-0 last:pb-0"
+            >
+              <Text truncate>{app.client_name}</Text>
+              {app.client_domain && (
+                <Text variant="secondary" size="sm">
+                  {app.client_domain}
+                </Text>
+              )}
+              <Badge variant={app.access === "write" ? "primary" : "secondary"}>
+                {app.access === "write" ? "Read & write" : "Read-only"}
+              </Badge>
+              <Text variant="secondary" size="sm">
+                Connected {new Date(app.created_at).toLocaleDateString()}
+              </Text>
+              <ConfirmDialog
+                title={`Revoke ${shortName(app.client_name)}?`}
+                description="This app loses access to your account immediately. This can't be undone."
+                confirmLabel="Revoke access"
+                variant="destructive"
+                onConfirm={() => revoke(app)}
+                trigger={
+                  <Button variant="secondary-destructive" size="sm">
+                    Revoke
+                  </Button>
+                }
+              />
+            </li>
+          ))}
+        </ul>
       )}
     </SettingsSection>
   );

@@ -9,6 +9,7 @@ import { PRODUCT } from "../src/config";
 import { sendAuthEmail, verifyEmailTemplate, resetPasswordTemplate } from "./email";
 import { assertTurnstileConfig } from "./turnstile-guard";
 import { signupOpen } from "./signup";
+import { revokeAllUserOAuthGrants } from "./oauth";
 import { isSuspended, sessionFields, userFields } from "./auth-fields";
 
 export function createAuth(env: Env) {
@@ -58,7 +59,14 @@ export function createAuth(env: Env) {
       additionalFields: userFields,
       deleteUser: {
         enabled: true,
-        afterDelete: async () => {},
+        afterDelete: async (deletedUser) => {
+          if (!env.OAUTH_KV) return;
+          try {
+            await revokeAllUserOAuthGrants(env, deletedUser.id);
+          } catch {
+            console.error(JSON.stringify({ level: "error", event: "oauth_grant_cleanup_failed" }));
+          }
+        },
       },
     },
     session: { additionalFields: sessionFields },

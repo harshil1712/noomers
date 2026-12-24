@@ -4,8 +4,15 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { requireAPIKey } from "../api/auth";
+import { insufficientScope } from "@cloudflare/workers-oauth-provider";
+import { checkApiRateLimit, requireAPIKey } from "../api/auth";
 import type { ApiKeyScope } from "../api-keys/repository";
+import {
+  createAuthorizationServer,
+  createResourceServer,
+  OAUTH_SCOPE_READ,
+  OAUTH_SCOPE_WRITE,
+} from "../oauth";
 import * as operations from "../api/operations";
 import {
   OperationError,
@@ -334,17 +341,53 @@ function buildServer(ctx: OperationContext, scope: ApiKeyScope): McpServer {
   return server;
 }
 
+const NOOP_CTX = {
+  waitUntil(_promise: Promise<unknown>) {},
+  passThroughOnException() {},
+} as ExecutionContext;
+
 /**
- * POST/GET /mcp — API-key-authenticated MCP endpoint over worker/api/operations.
+ * POST/GET /mcp — API-key- or OAuth-authenticated MCP endpoint over
+ * worker/api/operations. `nmr_` keys keep the API-key path; any other bearer
+ * credential goes through the OAuth resource server when OAUTH_KV is bound.
  */
 export async function handleMcp(
   request: Request,
   env: Env,
   sessionAnalytics: () => R2SQLAPI,
   siteIdentityMode: SiteIdentityMode = "domain",
+  executionCtx?: ExecutionContext,
 ): Promise<Response> {
   const rejected = originValidationResponse(request, allowedOriginHostnames(env));
   if (rejected) return rejected;
+  const authHeader = request.headers.get("Authorization") ?? "";
+  const isApiKey = authHeader.startsWith("Bearer nmr_");
+  if (!isApiKey && env.OAUTH_KV) {
+    return createResourceServer(env, createAuthorizationServer(env), {
+      fetch: async (req, e, resourceCtx) => {
+        const ownerId = resourceCtx.auth.userId ?? resourceCtx.props.userId;
+        const limited = await checkApiRateLimit(e, ownerId);
+        if (limited) return limited;
+        if (!resourceCtx.auth.scope.includes(OAUTH_SCOPE_READ)) {
+          return insufficientScope(resourceCtx.auth, [OAUTH_SCOPE_READ]);
+        }
+        const scope: ApiKeyScope = resourceCtx.auth.scope.includes(OAUTH_SCOPE_WRITE)
+          ? "sites"
+          : "stats";
+        const ctx: OperationContext = {
+          env: e,
+          ownerId,
+          analytics: sessionAnalytics,
+          siteIdentityMode,
+          origin: new URL(req.url).origin,
+        };
+        return createMcpHandler(() => buildServer(ctx, scope), {
+          responseMode: "json",
+          maxRequestBodySize: 64 * 1024,
+        }).fetch(req);
+      },
+    }).fetch(request, env, executionCtx ?? NOOP_CTX);
+  }
   const auth = await requireAPIKey(request, env, "stats");
   if (auth instanceof Response) {
     if (auth.status === 401) {

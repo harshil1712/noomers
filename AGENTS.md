@@ -55,7 +55,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - `worker/index.ts` — Hono entry; exports the `SiteEvents` Durable Object class.
 - `worker/analytics/` — collect, Stats API (`/api/v1/query`), Basin SQL (`r2-sql.ts`), bot filtering.
 - `worker/sites/`, `goals/`, `custom-properties/` — D1 repositories (**raw SQL**, documented exception to the Drizzle rule, same as Basin SQL).
-- `worker/routes/` — Hono handlers: health/readiness, collect, `/api/v1/sites*`, `/api/v1/query`, `/mcp`, tracker scripts, favicon/cache, `/api/dashboard/*`, realtime.
+- `worker/routes/` — Hono handlers: health/readiness, collect, `/api/v1/sites*`, `/api/v1/query`, `/mcp`, `/oauth/*` + `/.well-known/oauth-*` (MCP OAuth), tracker scripts, favicon/cache, `/api/dashboard/*`, realtime.
 - `worker/realtime.ts` — `/realtime/:siteId` WebSocket; requires a verified, unsuspended Better Auth session and direct site ownership.
 - `worker/site-events.ts` — per-site DO: keeps canonical events for the realtime window, serves realtime aggregates.
 - `apps/web/migrations/` — ordered D1 migrations; `0001_init`/`0002_auth` are the baseline.
@@ -160,7 +160,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - The `cd` workflow is manual-only and never deploys; real deploys happen via the PR preview/production workflows documented in `docs/deploy.md`.
 - Never commit `.dev.vars`, API tokens, passwords, salts, R2 SQL credentials, or files under `~/.noomers/`.
 - Pipeline/Data Catalog provisioning is Alchemy-owned in `alchemy.run.ts`.
-- Use `EVENT_STREAM` consistently as the runtime Basin Pipeline binding; `SITE_EVENTS` is the per-site Durable Object; `DB` is the sole D1 binding; `COLLECT_RATE_LIMIT` (ns 1001) throttles collection, `RATE_LIMITER` (ns 1002) throttles auth (per-IP) and `/api/v1` + `/mcp` API calls (per-owner).
+- Use `EVENT_STREAM` consistently as the runtime Basin Pipeline binding; `SITE_EVENTS` is the per-site Durable Object; `DB` is the sole D1 binding; `COLLECT_RATE_LIMIT` (ns 1001) throttles collection, `RATE_LIMITER` (ns 1002) throttles auth (per-IP) and `/api/v1` + `/mcp` API calls (per-owner); `OAUTH_KV` stores MCP OAuth grants, tokens, consent handles and CIMD client metadata copies.
 - Treat `/api/health` as a compatibility liveness response, not proof that D1, the DO, the Pipeline, or Basin SQL is healthy — `/api/health/ready` is the readiness signal.
 
 ## Design skills
@@ -186,7 +186,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - **Better Auth** for all auth; verified, unsuspended sessions gate owner-scoped dashboard access. There is no application admin role.
 - **No `vi.mock`** — the anti-slop plugin forbids module mocking; tests use real seams.
 - **Single API prefix.** All public APIs live under `/api/v1` (Stats query at `/api/v1/query`), deliberately diverging from Plausible's `/api/v2/query`.
-- **Small MCP surface.** `/mcp` is a deliberately small, API-key-authenticated tool set over `worker/api/operations.ts`. No delete or update tools, and no generic agent API; `/api/v1/*` stays the Plausible-compatible surface.
+- **Small MCP surface.** `/mcp` is a deliberately small, API-key- or OAuth-authenticated tool set over `worker/api/operations.ts`. Better Auth remains the only identity system; OAuth consent rides the dashboard session and client metadata documents (CIMD) are the only client registration — no dynamic client registration. No delete or update tools, and no generic agent API; `/api/v1/*` stays the Plausible-compatible surface.
 
 <!--VITE PLUS START-->
 

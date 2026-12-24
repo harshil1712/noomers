@@ -61,6 +61,23 @@ export interface ApiKey {
   revoked_at: number | null;
 }
 
+export interface OAuthConsentRequest {
+  handle: string;
+  client_name: string;
+  client_domain: string | null;
+  redirect_host: string;
+  redirect_is_loopback: boolean;
+}
+
+export interface ConnectedApp {
+  id: string;
+  client_name: string;
+  client_domain: string | null;
+  access: "read" | "write";
+  created_at: number;
+  expires_at: number | null;
+}
+
 export class DashboardApiError extends Error {
   constructor(
     message: string,
@@ -76,7 +93,8 @@ type DashboardMutationBody =
   | { timezone: string }
   | { collectionFilters: CollectionFilters }
   | { name: string; scope: ApiKey["scope"] }
-  | { intent: string; site: string; [field: string]: string | string[] };
+  | { intent: string; site: string; [field: string]: string | string[] }
+  | { handle: string; decision: "approve" | "deny"; write: boolean };
 
 async function request<T>(path: string, method: string, body?: DashboardMutationBody): Promise<T> {
   const init: RequestInit = { method };
@@ -201,6 +219,26 @@ export const dashboardApi = {
     post<ApiKey & { key: string }>(`${DASH}/api-keys`, { name, scope }),
   revokeApiKey: (id: string) =>
     request<{ revoked: boolean }>(`${DASH}/api-keys/${encodeURIComponent(id)}`, "DELETE"),
+  oauthRequest: async (rawRequest: string) => {
+    // The consent page needs the server's exact AuthorizationError/CimdFetchError
+    // message — surface `{ error }` like `request()` does, unlike `get()`.
+    const res = await fetch(
+      `${DASH}/oauth/request?${new URLSearchParams({ request: rawRequest })}`,
+    );
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new DashboardApiError(
+        data.error || `/api/dashboard/oauth/request failed: ${res.status}`,
+        res.status,
+      );
+    }
+    return res.json() as Promise<OAuthConsentRequest & { redirect_to?: string }>;
+  },
+  oauthDecision: (body: { handle: string; decision: "approve" | "deny"; write: boolean }) =>
+    post<{ redirect_to: string }>(`${DASH}/oauth/decision`, body),
+  connectedApps: () => get<{ connected_apps: ConnectedApp[] }>(`${DASH}/connected-apps`, {}),
+  revokeConnectedApp: (id: string) =>
+    request<{ revoked: boolean }>(`${DASH}/connected-apps/${encodeURIComponent(id)}`, "DELETE"),
 };
 
 export type BreakdownCard =

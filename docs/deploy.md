@@ -58,12 +58,12 @@ as required repository secrets — the Preview job fails without them.
 On top of the table above the token also needs, because
 `alchemy.run.ts` provisions the analytics pipeline:
 
-| Permission                                     | Why                                   |
-| ---------------------------------------------- | ------------------------------------- |
-| Account · Pipelines · Write                    | `EVENT_STREAM` stream, sink, pipeline |
-| Account · Workers R2 Data Catalog · Write      | `noomers.events` Iceberg table (sink) |
-| Account · Workers R2 SQL · Read                | minting the read-only Basin SQL token |
-| Account · Cloudflare Workers KV Storage · Read | DO state inspection (optional)        |
+| Permission                                | Why                                             |
+| ----------------------------------------- | ----------------------------------------------- |
+| Account · Pipelines · Write               | `EVENT_STREAM` stream, sink, pipeline           |
+| Account · Workers R2 Data Catalog · Write | `noomers.events` Iceberg table (sink)           |
+| Account · Workers R2 SQL · Read           | minting the read-only Basin SQL token           |
+| Account · Workers KV Storage · Write      | OAUTH_KV (MCP OAuth grants and client metadata) |
 
 ### Additional secrets (noomers analytics)
 

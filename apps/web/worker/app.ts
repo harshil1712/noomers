@@ -13,6 +13,11 @@ import { handleFavicon } from "./routes/favicon";
 import { sitesApi } from "./routes/v1-sites";
 import { handleMcp } from "./routes/mcp";
 import {
+  handleAuthorizationServerFetch,
+  handleAuthorizeRedirect,
+  handleProtectedResourceMetadata,
+} from "./oauth";
+import {
   getMethodNotAllowed,
   handleEventProps,
   handleFunnel,
@@ -64,7 +69,9 @@ export function createApp(options: AppOptions = {}) {
     if (
       c.req.path.startsWith("/api/dashboard/") ||
       c.req.path.startsWith("/api/v1/") ||
-      c.req.path === "/mcp"
+      c.req.path === "/mcp" ||
+      c.req.path === "/oauth/authorize" ||
+      c.req.path === "/oauth/token"
     ) {
       c.header("Cache-Control", "no-store");
     }
@@ -138,14 +145,40 @@ export function createApp(options: AppOptions = {}) {
   // --- Plausible Sites API (v1) ----------------------------------------------
   app.route("/", sitesApi);
 
-  // --- MCP -------------------------------------------------------------------
+  // --- MCP + OAuth -------------------------------------------------------------
   app.all("/mcp", (c) =>
     handleMcp(
       c.req.raw,
       c.env,
       sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
       c.get("siteIdentityMode"),
+      c.executionCtx as ExecutionContext,
     ),
+  );
+
+  // OAuth 2.0 authorization server for MCP web assistants (requires OAUTH_KV).
+  app.get("/oauth/authorize", (c) => handleAuthorizeRedirect(c.req.raw, c.env));
+  app.use("/oauth/token", async (c, next) => {
+    if (c.req.method === "POST") return authRateLimit(c, next);
+    await next();
+  });
+  app.on(["POST", "OPTIONS"], "/oauth/token", async (c) => {
+    if (!c.env.OAUTH_KV) return c.json({ error: "not found" }, 404);
+    return handleAuthorizationServerFetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+  });
+  app.all("/oauth/*", (c) => c.json({ error: "not found" }, 404));
+
+  app.on(["GET", "HEAD", "OPTIONS"], "/.well-known/oauth-authorization-server", async (c, next) => {
+    if (!c.env.OAUTH_KV) return next();
+    return handleAuthorizationServerFetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+  });
+  app.on(
+    ["GET", "HEAD", "OPTIONS"],
+    "/.well-known/oauth-protected-resource/mcp",
+    async (c, next) => {
+      if (!c.env.OAUTH_KV) return next();
+      return handleProtectedResourceMetadata(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+    },
   );
 
   // --- Tracker scripts --------------------------------------------------------
