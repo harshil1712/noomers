@@ -11,7 +11,14 @@ import { handleRealtimeRoute } from "./routes/realtime";
 import { handleTrackerScript } from "./routes/scripts";
 import { handleFavicon } from "./routes/favicon";
 import { sitesApi } from "./routes/v1-sites";
-import { handleStatsQuery, queryMethodNotAllowed } from "./routes/stats-query";
+import {
+  getMethodNotAllowed,
+  handleEventProps,
+  handleFunnel,
+  handleStatsQuery,
+  handleV1Realtime,
+  queryMethodNotAllowed,
+} from "./routes/stats-query";
 import { sessionAnalyticsFactory } from "./lib/context";
 import * as dashboard from "./routes/dashboard";
 import type { SiteIdentityMode } from "./sites/repository";
@@ -104,6 +111,24 @@ export function createApp(options: AppOptions = {}) {
     ),
   );
   app.all("/api/v1/query", queryMethodNotAllowed);
+  app.post("/api/v1/funnel", (c) =>
+    handleFunnel(
+      c.req.raw,
+      c.env,
+      sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
+    ),
+  );
+  app.all("/api/v1/funnel", queryMethodNotAllowed);
+  app.get("/api/v1/event-props", (c) =>
+    handleEventProps(
+      c.req.raw,
+      c.env,
+      sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
+    ),
+  );
+  app.all("/api/v1/event-props", getMethodNotAllowed);
+  app.get("/api/v1/realtime", (c) => handleV1Realtime(c.req.raw, c.env));
+  app.all("/api/v1/realtime", getMethodNotAllowed);
 
   // --- Plausible Sites API (v1) ----------------------------------------------
   app.route("/", sitesApi);

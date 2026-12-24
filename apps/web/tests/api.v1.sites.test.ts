@@ -259,3 +259,50 @@ describe("Plausible Sites API", () => {
     expect((await new GoalsRepository(env.DB, ownerId).list(domain))[0].currency).toBeNull();
   });
 });
+
+describe("tracker_snippet", () => {
+  test("returns the snippet on create and get in domain mode", async () => {
+    const domain = `snip-${crypto.randomUUID().slice(0, 8)}.dev`;
+    const created = await request("/api/v1/sites", "POST", { domain });
+    expect(created.status).toBe(200);
+    const body = await created.json<{ tracker_snippet: string }>();
+    expect(body.tracker_snippet).toBe(
+      `<script defer src="https://analytics.example/tracker.js" data-site-id="${domain}"></script>`,
+    );
+
+    const got = await request(`/api/v1/sites/${domain}`);
+    expect(got.status).toBe(200);
+    const gotBody = await got.json<{ tracker_snippet: string }>();
+    expect(gotBody.tracker_snippet).toBe(body.tracker_snippet);
+  });
+
+  test("uses the tracker id as data-site-id in tracker_id mode", async () => {
+    const domain = `snip-${crypto.randomUUID().slice(0, 8)}.dev`;
+    const app = createApp({ siteIdentityMode: "tracker_id" });
+    const created = await app.request(
+      "https://analytics.example/api/v1/sites",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ domain }),
+      },
+      env,
+    );
+    expect(created.status).toBe(200);
+    const body = await created.json<{
+      tracker_script_configuration: { id: string };
+      tracker_snippet: string;
+    }>();
+    const snippet = `<script defer src="https://analytics.example/tracker.js" data-site-id="${body.tracker_script_configuration.id}"></script>`;
+    expect(body.tracker_snippet).toBe(snippet);
+
+    const got = await app.request(
+      `https://analytics.example/api/v1/sites/${domain}`,
+      { headers: { Authorization: `Bearer ${authToken}` } },
+      env,
+    );
+    expect(got.status).toBe(200);
+    const gotBody = await got.json<{ tracker_snippet: string }>();
+    expect(gotBody.tracker_snippet).toBe(snippet);
+  });
+});

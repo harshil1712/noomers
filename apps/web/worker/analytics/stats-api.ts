@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { ColumnMappings } from "./schema";
 import type {
   R2BreakdownOptions,
@@ -81,6 +82,21 @@ const DEVICE_TYPE_LABELS: Record<string, string> = {
   tablet: "Tablet",
 };
 
+// Public Stats API visit filter dimensions → internal SearchFilters keys.
+const VISIT_FILTER_DIMENSIONS = {
+  "visit:referrer": "referrer",
+  "visit:utm_source": "utmSource",
+  "visit:utm_medium": "utmMedium",
+  "visit:utm_campaign": "utmCampaign",
+  "visit:utm_term": "utmTerm",
+  "visit:utm_content": "utmContent",
+  "visit:country": "country",
+  "visit:browser": "browserName",
+  "visit:browser_version": "browserVersion",
+  "visit:device": "deviceType",
+} as const satisfies Record<string, keyof SearchFilters>;
+type VisitFilterDimension = keyof typeof VISIT_FILTER_DIMENSIONS;
+
 // Plausible-style labels for empty/raw visit dimension values, applied in the
 // Stats API response layer only.
 function formatVisitDimensionValue(dimension: VisitDimension, value: string): string {
@@ -95,7 +111,11 @@ function formatVisitDimensionValue(dimension: VisitDimension, value: string): st
 }
 type Dimension = ScalarDimension | TimeDimension | VisitDimension | "event:goal";
 type FilterOperator = "is" | "is_not" | "contains" | "contains_not";
-type StatsFilter = [FilterOperator, ScalarDimension, string[]];
+type StatsFilter = [
+  FilterOperator,
+  ScalarDimension | VisitFilterDimension | "event:goal",
+  string[],
+];
 
 interface StatsQuery {
   site_id: string;
@@ -147,12 +167,32 @@ const SUPPORTED_DIMENSIONS = [
   "event:goal",
   "event:props:<key>",
 ];
-const SUPPORTED_FILTER_DIMENSIONS = [...Object.keys(SCALAR_DIMENSIONS), "event:goal"];
+const SUPPORTED_FILTER_DIMENSIONS = [
+  ...Object.keys(SCALAR_DIMENSIONS),
+  ...Object.keys(VISIT_FILTER_DIMENSIONS),
+  "event:goal",
+];
+const SUPPORTED_FUNNEL_FILTER_DIMENSIONS = [
+  ...Object.keys(SCALAR_DIMENSIONS),
+  ...Object.keys(VISIT_FILTER_DIMENSIONS),
+];
 
-function echoValue(value: unknown): string {
+export function echoValue(value: unknown): string {
   const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
   return text.slice(0, 100);
 }
+
+export const PROP_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** Steps starting with "/" are pages; anything else is an event name. */
+export function stepList(maxLength: number) {
+  return z
+    .array(z.string().trim().min(1).max(maxLength, `Steps can be at most ${maxLength} characters.`))
+    .min(2)
+    .max(8)
+    .refine((steps) => new Set(steps).size === steps.length);
+}
+export const funnelSteps = stepList(2048);
 
 function isSupportedDimension(dimension: unknown): boolean {
   return (
@@ -321,41 +361,7 @@ function parseQuery(
       `At most one dimension can be queried at a time (got ${dimensions.length})`,
     );
   }
-  const filters = input.filters ?? [];
-  if (!Array.isArray(filters)) {
-    throw new StatsAPIError("filters must be an array");
-  }
-  for (const filter of filters) {
-    if (!Array.isArray(filter) || filter.length !== 3) {
-      throw new StatsAPIError("Each filter must be a [operator, dimension, values] tuple");
-    }
-    if (!(FILTER_OPERATORS as readonly string[]).includes(filter[0])) {
-      throw new StatsAPIError(
-        `Unsupported filter operator "${echoValue(filter[0])}". Supported: ${FILTER_OPERATORS.join(", ")}`,
-      );
-    }
-    if (
-      typeof filter[1] !== "string" ||
-      !(SUPPORTED_FILTER_DIMENSIONS as readonly string[]).includes(filter[1])
-    ) {
-      throw new StatsAPIError(
-        `Unsupported filter dimension "${echoValue(filter[1])}". Supported: ${SUPPORTED_FILTER_DIMENSIONS.join(", ")}`,
-      );
-    }
-    if (filter[1] === "event:goal" && filter[0] !== "is") {
-      throw new StatsAPIError(
-        `Unsupported filter operator "${echoValue(filter[0])}" for event:goal. Supported: is`,
-      );
-    }
-    if (
-      !Array.isArray(filter[2]) ||
-      filter[2].length === 0 ||
-      filter[2].length > 100 ||
-      filter[2].some((item: unknown) => typeof item !== "string")
-    ) {
-      throw new StatsAPIError("Filter values must be a non-empty array of at most 100 strings");
-    }
-  }
+  const filters = parseStatsFilters(input.filters ?? [], { allowGoal: true });
   const metrics = input.metrics as Metric[];
   if (
     input.pagination !== undefined &&
@@ -441,12 +447,78 @@ function parseQuery(
   };
 }
 
-function toR2Filters(filters: StatsQuery["filters"]): R2StatsFilter[] {
-  return filters.map(([operator, dimension, values]) => ({
-    operator,
-    field: SCALAR_DIMENSIONS[dimension].filter as keyof SearchFilters,
-    values,
-  }));
+/**
+ * Validates a Plausible `[operator, dimension, values]` filter list, shared by
+ * /api/v1/query (allowGoal) and /api/v1/funnel (no event:goal filters).
+ */
+export function parseStatsFilters(
+  rawFilters: unknown,
+  options: { allowGoal?: boolean } = {},
+): StatsFilter[] {
+  const supported = options.allowGoal
+    ? SUPPORTED_FILTER_DIMENSIONS
+    : SUPPORTED_FUNNEL_FILTER_DIMENSIONS;
+  if (!Array.isArray(rawFilters)) {
+    throw new StatsAPIError("filters must be an array");
+  }
+  for (const filter of rawFilters) {
+    if (!Array.isArray(filter) || filter.length !== 3) {
+      throw new StatsAPIError("Each filter must be a [operator, dimension, values] tuple");
+    }
+    if (!(FILTER_OPERATORS as readonly string[]).includes(filter[0])) {
+      throw new StatsAPIError(
+        `Unsupported filter operator "${echoValue(filter[0])}". Supported: ${FILTER_OPERATORS.join(", ")}`,
+      );
+    }
+    if (typeof filter[1] !== "string" || !supported.includes(filter[1])) {
+      throw new StatsAPIError(
+        `Unsupported filter dimension "${echoValue(filter[1])}". Supported: ${supported.join(", ")}`,
+      );
+    }
+    if (filter[1] === "event:goal" && filter[0] !== "is") {
+      throw new StatsAPIError(
+        `Unsupported filter operator "${echoValue(filter[0])}" for event:goal. Supported: is`,
+      );
+    }
+    if (
+      !Array.isArray(filter[2]) ||
+      filter[2].length === 0 ||
+      filter[2].length > 100 ||
+      filter[2].some((item: unknown) => typeof item !== "string")
+    ) {
+      throw new StatsAPIError("Filter values must be a non-empty array of at most 100 strings");
+    }
+  }
+  return rawFilters as StatsFilter[];
+}
+
+/**
+ * Maps a normalized StatsFilter list to Basin filters. Label values round-trip:
+ * the caller's `query.filters` echo keeps "Direct / None", "(not set)" and
+ * "Desktop", while the generated predicate sees '' and lowercase.
+ */
+export function toR2Filters(filters: StatsFilter[]): R2StatsFilter[] {
+  return filters.flatMap(([operator, dimension, values]) => {
+    if (dimension === "event:goal") return [];
+    const field = (
+      Object.hasOwn(SCALAR_DIMENSIONS, dimension)
+        ? SCALAR_DIMENSIONS[dimension as ScalarDimension].filter
+        : VISIT_FILTER_DIMENSIONS[dimension as VisitFilterDimension]
+    ) as keyof SearchFilters;
+    return [{ operator, field, values: values.map((v) => filterValue(operator, dimension, v)) }];
+  });
+}
+
+function filterValue(operator: FilterOperator, dimension: string, value: string): string {
+  if (operator === "is" || operator === "is_not") {
+    if (dimension === "visit:referrer" && value === "Direct / None") return "";
+    if (dimension === "visit:device") return value === "(not set)" ? "" : value.toLowerCase();
+    if (NOT_SET_VISIT_DIMENSIONS.has(dimension as VisitDimension) && value === "(not set)")
+      return "";
+    return value;
+  }
+  if (dimension === "visit:device") return value.toLowerCase();
+  return value;
 }
 
 function r2BreakdownOptions(

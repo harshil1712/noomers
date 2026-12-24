@@ -61,7 +61,7 @@ Registration is controlled by the deployer. By default (`SIGNUP_DISABLED` unset)
 
 `BETTER_AUTH_SECRET`, the Basin SQL/Catalog tokens, `CF_ACCOUNT_ID`, and `R2_SQL_BUCKET` are minted or derived by `alchemy.run.ts` — they are not hand-managed secrets.
 
-The Plausible APIs authenticate with `Authorization: Bearer <key>`. Manage keys in the dashboard at **Settings → API keys**: a Read-only key authorizes `POST /api/v1/query`, a Full-access key authorizes the whole `/api/v1` surface.
+The Plausible APIs authenticate with `Authorization: Bearer <key>`. Manage keys in the dashboard at **Settings → API keys**: a Read-only key authorizes analytics queries (`POST /api/v1/query`, `POST /api/v1/funnel`, `GET /api/v1/event-props`, `GET /api/v1/realtime`) and read-only Sites API endpoints (sites, teams, goals, custom properties, saved funnels at `GET /api/v1/sites/funnels`), while a Full-access key also authorizes creating, updating and deleting sites, goals and custom properties. API calls are rate-limited per owner to 60 requests per minute — over the limit returns `429` with `Retry-After`.
 
 ## Using the tracker
 
