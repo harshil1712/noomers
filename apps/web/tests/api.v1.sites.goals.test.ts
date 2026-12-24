@@ -44,6 +44,7 @@ describe("Plausible Sites goals API", () => {
           event_name: "Signup",
           page_path: null,
           custom_props: { plan: "pro" },
+          currency: null,
         },
       ],
       meta: { after: null, before: null, limit: 100 },

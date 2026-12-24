@@ -252,7 +252,7 @@ export const Web = Cloudflare.Website.Vite(
         SITE_EVENTS: Cloudflare.DurableObject("SiteEvents"),
         ...basinEnv,
         EMAIL: Cloudflare.Email.SendEmail("email"),
-        // Auth-endpoint throttle (per-IP).
+        // Auth-endpoint throttle (per-IP) and /api/v1 API calls (per-owner).
         RATE_LIMITER: Cloudflare.RateLimit("RATE_LIMITER", {
           namespaceId: 1002,
           simple: { limit: 60, period: 60 },

@@ -693,7 +693,7 @@ function ApiKeysSection() {
   return (
     <SettingsSection
       title="API keys"
-      description="Read-only keys can query your analytics. Full-access keys can also manage sites, goals and custom properties."
+      description="Read-only keys can read your analytics, sites and goals. Full-access keys can also change them."
     >
       {reveal && (
         <>

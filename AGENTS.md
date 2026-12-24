@@ -160,7 +160,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 - The `cd` workflow is manual-only and never deploys; real deploys happen via the PR preview/production workflows documented in `docs/deploy.md`.
 - Never commit `.dev.vars`, API tokens, passwords, salts, R2 SQL credentials, or files under `~/.noomers/`.
 - Pipeline/Data Catalog provisioning is Alchemy-owned in `alchemy.run.ts`.
-- Use `EVENT_STREAM` consistently as the runtime Basin Pipeline binding; `SITE_EVENTS` is the per-site Durable Object; `DB` is the sole D1 binding; `COLLECT_RATE_LIMIT` (ns 1001) throttles collection, `RATE_LIMITER` (ns 1002) throttles auth.
+- Use `EVENT_STREAM` consistently as the runtime Basin Pipeline binding; `SITE_EVENTS` is the per-site Durable Object; `DB` is the sole D1 binding; `COLLECT_RATE_LIMIT` (ns 1001) throttles collection, `RATE_LIMITER` (ns 1002) throttles auth (per-IP) and `/api/v1` API calls (per-owner).
 - Treat `/api/health` as a compatibility liveness response, not proof that D1, the DO, the Pipeline, or Basin SQL is healthy — `/api/health/ready` is the readiness signal.
 
 ## Design skills

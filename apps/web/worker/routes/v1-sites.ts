@@ -51,7 +51,7 @@ async function requireSite(database: D1Database, siteId: string, ownerId: string
 // ---------------------------------------------------------------------------
 
 export async function listSites(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
   try {
     const url = new URL(c.req.url);
@@ -95,7 +95,7 @@ export async function createSite(c: C) {
 }
 
 export async function getSite(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
   const site = await new SitesRepository(c.env.DB).get(c.req.param("site_id") || "", auth.ownerId);
   return site ? Response.json(siteResponse(site)) : notFound();
@@ -113,12 +113,13 @@ export async function mutateSite(c: C) {
       return Response.json(
         {
           deleted: "true",
+          site_key: result.siteKey,
           warning: "site tombstoned, but realtime-buffered data purge failed",
         },
         { status: 502 },
       );
     }
-    return Response.json({ deleted: "true" });
+    return Response.json({ deleted: "true", site_key: result.siteKey });
   }
   if (request.method !== "PUT") {
     return methodNotAllowed();
@@ -154,11 +155,12 @@ function goalResponse(goal: Goal) {
     event_name: isEvent ? goal.value : null,
     page_path: isEvent ? null : goal.value,
     custom_props: goal.customProps,
+    currency: goal.currency,
   };
 }
 
 export async function listGoals(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
   const url = new URL(c.req.url);
   const siteId = url.searchParams.get("site_id") || "";
@@ -218,6 +220,16 @@ export async function createGoal(c: C) {
     const value = type === "event" ? input.event_name : input.page_path;
     if (!value)
       throw new Error(type === "event" ? "event_name is required." : "page_path is required.");
+    let requestedCurrency: string | undefined;
+    if (type === "event" && input.currency !== undefined && input.currency !== null) {
+      // Non-strings can never stringify to an ISO 4217 code, so String() is a
+      // safe boundary normalization here.
+      const currency = String(input.currency).toUpperCase();
+      if (!Intl.supportedValuesOf("currency").includes(currency)) {
+        return badRequest("Invalid goal currency.");
+      }
+      requestedCurrency = currency;
+    }
     const repository = new GoalsRepository(c.env.DB, auth.ownerId);
     const customProps = input.custom_props || {};
     const existing = (await repository.list(canonicalSiteId)).find(
@@ -229,18 +241,32 @@ export async function createGoal(c: C) {
             Object.fromEntries(Object.entries(customProps).sort(([a], [b]) => a.localeCompare(b))),
           ),
     );
-    let goal: Goal | null = existing ?? null;
-    if (!goal) {
-      goal = await repository.create({
-        siteId: canonicalSiteId,
-        type,
-        value,
-        name:
-          input.display_name?.trim() || (type === "event" ? value.trim() : `Visit ${value.trim()}`),
-        customProps,
-        currency: input.currency,
-      });
+    if (existing) {
+      if (
+        type === "event" &&
+        requestedCurrency !== undefined &&
+        existing.currency !== requestedCurrency
+      ) {
+        return Response.json(
+          {
+            error: existing.currency
+              ? `Goal already exists with currency ${existing.currency}. Delete the goal and create it again to change its currency.`
+              : "Goal already exists with no currency. Delete the goal and create it again to change its currency.",
+          },
+          { status: 409 },
+        );
+      }
+      return Response.json({ domain: canonicalSiteId, ...goalResponse(existing) });
     }
+    const goal = await repository.create({
+      siteId: canonicalSiteId,
+      type,
+      value,
+      name:
+        input.display_name?.trim() || (type === "event" ? value.trim() : `Visit ${value.trim()}`),
+      customProps,
+      currency: requestedCurrency,
+    });
     if (!goal) return notFound();
     return Response.json({ domain: canonicalSiteId, ...goalResponse(goal) });
   } catch (error) {
@@ -280,7 +306,7 @@ async function siteFromInput(database: D1Database, siteId: string | File | null,
 }
 
 export async function listCustomProps(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
 
   const site = await siteFromInput(
@@ -340,7 +366,7 @@ export async function deleteCustomProp(c: C) {
 // ---------------------------------------------------------------------------
 
 export async function listTeams(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
 
   return Response.json({

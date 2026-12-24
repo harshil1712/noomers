@@ -1,8 +1,17 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
-import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, seedApiKey, seedUser, userIdForEmail, verifiedSessionCookie } from "./helpers";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import {
+  migrate,
+  seedApiKey,
+  seedGoal,
+  seedSite,
+  seedUser,
+  userIdForEmail,
+  verifiedSessionCookie,
+} from "./helpers";
 import { hashApiKey } from "../worker/api-keys/repository";
+import { createApp } from "../worker/app";
 
 const BASE = "https://worker.test/api/dashboard/api-keys";
 let cookie = "";
@@ -123,11 +132,79 @@ describe("API key authentication", () => {
     SELF.fetch("https://worker.test/api/v1/sites", {
       headers: { Authorization: `Bearer ${token}` },
     });
+  const v1 = (path: string, token: string, method = "GET", body?: BodyInit) =>
+    SELF.fetch(`https://worker.test${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(typeof body === "string" ? { "content-type": "application/json" } : {}),
+      },
+      ...(body !== undefined ? { body } : {}),
+    });
 
-  test("stats scope authorizes /api/v1/query but not /api/v1/sites", async () => {
-    const { key } = await createKey("stats", "stats-only");
+  test("stats scope reads /api/v1 but is refused on writes without side effects", async () => {
+    const ownerId = await userIdForEmail("owner@example.com");
+    const domain = `ro-${crypto.randomUUID().slice(0, 8)}.dev`;
+    const siteKey = await seedSite(domain, { ownerId });
+    const goalId = await seedGoal(domain, { name: "Signup", type: "event", value: "Signup" });
+    const { id, key } = await createKey("stats", "stats-only");
+    const readOnly = {
+      error: "This API key is read-only. Use a full-access key from Settings → API keys.",
+    };
+    const propBody = new FormData();
+    propBody.set("site_id", domain);
+    propBody.set("property", "refused-prop");
+    const propDeleteBody = new FormData();
+    propDeleteBody.set("site_id", domain);
+
+    const writes: [string, string, BodyInit?][] = [
+      ["/api/v1/sites", "POST", JSON.stringify({ domain: "nope.example" })],
+      [`/api/v1/sites/${domain}`, "PUT", JSON.stringify({ timezone: "Etc/UTC" })],
+      [`/api/v1/sites/${domain}`, "DELETE"],
+      [
+        "/api/v1/sites/goals",
+        "PUT",
+        JSON.stringify({ site_id: domain, goal_type: "event", event_name: "refused-goal" }),
+      ],
+      [`/api/v1/sites/goals/${goalId}`, "DELETE", JSON.stringify({ site_id: domain })],
+      ["/api/v1/sites/custom-props", "PUT", propBody],
+      ["/api/v1/sites/custom-props/refused-prop", "DELETE", propDeleteBody],
+    ];
+    for (const [path, method, body] of writes) {
+      const res = await v1(path, key, method, body);
+      expect(res.status, `${method} ${path}`).toBe(401);
+      await expect(res.json()).resolves.toEqual(readOnly);
+    }
+
+    // Nothing changed: no new site, goal or property; the goal and key are untouched.
+    expect(
+      await env.DB.prepare("SELECT domain FROM sites WHERE domain = ?")
+        .bind("nope.example")
+        .first(),
+    ).toBeNull();
+    expect(
+      await env.DB.prepare("SELECT timezone FROM sites WHERE domain = ?").bind(domain).first(),
+    ).toMatchObject({ timezone: "Etc/UTC" });
+    expect(
+      await env.DB.prepare("SELECT id FROM goals WHERE site_id = ?").bind(siteKey).all(),
+    ).toMatchObject({ results: [{ id: goalId }] });
+    expect(
+      await env.DB.prepare("SELECT property FROM custom_properties WHERE site_id = ?")
+        .bind(siteKey)
+        .all(),
+    ).toMatchObject({ results: [] });
+    const row = await env.DB.prepare("SELECT last_used_at FROM api_keys WHERE id = ?")
+      .bind(id)
+      .first<{ last_used_at: number | null }>();
+    expect(row?.last_used_at).toBeNull();
+
+    // Reads work across /api/v1.
+    expect((await v1("/api/v1/sites", key)).status).toBe(200);
+    expect((await v1(`/api/v1/sites/${domain}`, key)).status).toBe(200);
+    expect((await v1("/api/v1/sites/teams", key)).status).toBe(200);
+    expect((await v1(`/api/v1/sites/goals?site_id=${domain}`, key)).status).toBe(200);
+    expect((await v1(`/api/v1/sites/custom-props?site_id=${domain}`, key)).status).toBe(200);
     expect((await statsQuery(key)).status).not.toBe(401);
-    expect((await v1Sites(key)).status).toBe(401);
   });
 
   test("sites scope authorizes both APIs", async () => {
@@ -136,12 +213,18 @@ describe("API key authentication", () => {
     expect((await statsQuery(key)).status).not.toBe(401);
   });
 
-  test("revoked and unknown nmr_ keys → 401", async () => {
+  test("revoked and unknown nmr_ keys → 401 Invalid API key", async () => {
     const { id, key } = await createKey("sites", "revoked-key");
     await req(`${BASE}/${id}`, "DELETE");
-    expect((await v1Sites(key)).status).toBe(401);
-    expect((await statsQuery(key)).status).toBe(401);
-    expect((await v1Sites("nmr_doesnotexist")).status).toBe(401);
+    for (const res of [
+      await v1Sites(key),
+      await statsQuery(key),
+      await v1Sites("nmr_doesnotexist"),
+      await statsQuery("nope"),
+    ]) {
+      expect(res.status).toBe(401);
+      await expect(res.json()).resolves.toEqual({ error: "Invalid API key" });
+    }
   });
 
   test("a key whose creator is suspended → 401", async () => {
@@ -150,8 +233,52 @@ describe("API key authentication", () => {
     expect((await v1Sites(key)).status).toBe(200);
 
     await env.DB.prepare("UPDATE user SET banned = 1 WHERE id = ?").bind(creator).run();
-    expect((await v1Sites(key)).status).toBe(401);
-    expect((await statsQuery(key)).status).toBe(401);
+    for (const res of [await v1Sites(key), await statsQuery(key)]) {
+      expect(res.status).toBe(401);
+      await expect(res.json()).resolves.toEqual({ error: "Invalid API key" });
+    }
+  });
+
+  test("a throttled owner → 429 Retry-After, without touching the key", async () => {
+    const { id, key } = await createKey("sites", "throttled");
+    const limited = {
+      ...env,
+      RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: false }) },
+    };
+    const res = await createApp().request(
+      "https://worker.test/api/v1/sites",
+      { headers: { Authorization: `Bearer ${key}` } },
+      limited,
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("60");
+    await expect(res.json()).resolves.toEqual({
+      error: "Rate limit exceeded. Try again in a minute.",
+    });
+    const row = await env.DB.prepare("SELECT last_used_at FROM api_keys WHERE id = ?")
+      .bind(id)
+      .first<{ last_used_at: number | null }>();
+    expect(row?.last_used_at).toBeNull();
+  });
+
+  test("the limiter keys on the key owner, not the key", async () => {
+    const ownerA = await seedUser();
+    const ownerB = await seedUser();
+    const keyA = await seedApiKey("sites", ownerA);
+    const keyB = await seedApiKey("sites", ownerB);
+    const limit = vi.fn().mockResolvedValue({ success: true });
+    const limiterEnv = { ...env, RATE_LIMITER: { limit } };
+    const app = createApp();
+    const get = (key: string) =>
+      app.request(
+        "https://worker.test/api/v1/sites",
+        { headers: { Authorization: `Bearer ${key}` } },
+        limiterEnv,
+      );
+    expect((await get(keyA)).status).toBe(200);
+    expect((await get(keyB)).status).toBe(200);
+    expect(limit).toHaveBeenCalledWith({ key: `api:${ownerA}` });
+    expect(limit).toHaveBeenCalledWith({ key: `api:${ownerB}` });
   });
 
   test("last_used_at is recorded after a successful call", async () => {

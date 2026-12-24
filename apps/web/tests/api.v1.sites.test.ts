@@ -4,6 +4,8 @@ import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { migrate, seedSite, seedApiKey, seedUser } from "./helpers";
 import { GoalsRepository } from "../worker/goals/repository";
 import { SINGLE_ORGANIZATION } from "../worker/sites/team";
+import { createApp } from "../worker/app";
+import { createSiteEventsStub } from "../worker/__testutils__/site-events";
 
 let authToken = "";
 let ownerId = "";
@@ -125,11 +127,34 @@ describe("Plausible Sites API", () => {
     const putResponse = await request("/api/v1/sites/example.com", "PUT", { timezone: "Etc/UTC" });
     expect(((await putResponse.json()) as { timezone: string }).timezone).toBe("Etc/UTC");
 
+    const siteKey = (
+      await env.DB.prepare("SELECT site_key FROM sites WHERE domain = ?")
+        .bind("example.com")
+        .first<{ site_key: string }>()
+    )?.site_key;
     const deleteResponse = await request("/api/v1/sites/example.com", "DELETE");
-    await expect(deleteResponse.json()).resolves.toEqual({ deleted: "true" });
+    await expect(deleteResponse.json()).resolves.toEqual({ deleted: "true", site_key: siteKey });
   });
 
-  test("goal currency: stored uppercase, dropped for page goals, invalid rejected", async () => {
+  test("delete returns site_key even when the realtime purge fails", async () => {
+    const domain = `purge-${crypto.randomUUID().slice(0, 8)}.dev`;
+    const siteKey = await seedSite(domain, { ownerId });
+    const { stub, namespace } = createSiteEventsStub();
+    stub.purge.mockRejectedValue(new Error("still down"));
+    const response = await createApp().request(
+      `https://analytics.example/api/v1/sites/${domain}`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${authToken}` } },
+      { ...env, SITE_EVENTS: namespace },
+    );
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({
+      deleted: "true",
+      site_key: siteKey,
+      warning: "site tombstoned, but realtime-buffered data purge failed",
+    });
+  });
+
+  test("goal currency: stored uppercase, conflicts on mismatch, ignored for page goals", async () => {
     const domain = `cur${crypto.randomUUID().slice(0, 8)}.dev`;
     await request("/api/v1/sites", "POST", { domain });
 
@@ -143,17 +168,60 @@ describe("Plausible Sites API", () => {
       currency: "usd",
     });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body).not.toHaveProperty("currency");
+    expect(((await res.json()) as { currency: string }).currency).toBe("USD");
+    expect((await new GoalsRepository(env.DB, ownerId).list(domain))[0].currency).toBe("USD");
 
-    const goals = await new GoalsRepository(env.DB, ownerId).list(domain);
-    expect(goals[0].currency).toBe("USD");
+    // listing exposes the stored currency too
+    const list = await request(`/api/v1/sites/goals?site_id=${domain}`);
+    const { goals } = await list.json<{
+      goals: { event_name: string; currency: string | null }[];
+    }>();
+    expect(goals.find((goal) => goal.event_name === "buy")?.currency).toBe("USD");
 
-    // find-or-create returns the existing goal; a different currency is ignored
-    await put({ goal_type: "event", event_name: "buy", display_name: "buy", currency: "EUR" });
+    // same currency (case-insensitive) is idempotent
+    const same = await put({
+      goal_type: "event",
+      event_name: "buy",
+      display_name: "buy",
+      currency: "USD",
+    });
+    expect(same.status).toBe(200);
+    expect(((await same.json()) as { currency: string }).currency).toBe("USD");
+
+    // a different currency on an existing event goal → 409, stored value kept
+    const conflict = await put({
+      goal_type: "event",
+      event_name: "buy",
+      display_name: "buy",
+      currency: "EUR",
+    });
+    expect(conflict.status).toBe(409);
+    await expect(conflict.json()).resolves.toEqual({
+      error:
+        "Goal already exists with currency USD. Delete the goal and create it again to change its currency.",
+    });
     expect((await new GoalsRepository(env.DB, ownerId).list(domain)).length).toBe(1);
     expect((await new GoalsRepository(env.DB, ownerId).list(domain))[0].currency).toBe("USD");
 
+    // omitting currency returns the existing goal
+    const omitted = await put({ goal_type: "event", event_name: "buy", display_name: "buy" });
+    expect(omitted.status).toBe(200);
+    expect(((await omitted.json()) as { currency: string }).currency).toBe("USD");
+
+    // an invalid currency 400s even when a matching goal exists
+    const badExisting = await put({
+      goal_type: "event",
+      event_name: "buy",
+      display_name: "buy",
+      currency: "XXX",
+    });
+    expect(badExisting.status).toBe(400);
+    await expect(badExisting.json()).resolves.toEqual({ error: "Invalid goal currency." });
+    const bad = await put({ goal_type: "event", event_name: "x", currency: "XXX" });
+    expect(bad.status).toBe(400);
+    await expect(bad.json()).resolves.toEqual({ error: "Invalid goal currency." });
+
+    // page goals ignore currency entirely
     const page = await put({
       goal_type: "page",
       page_path: "/thanks",
@@ -161,12 +229,33 @@ describe("Plausible Sites API", () => {
       currency: "USD",
     });
     expect(page.status).toBe(200);
+    expect(((await page.json()) as { currency: string | null }).currency).toBeNull();
+    const pageAgain = await put({
+      goal_type: "page",
+      page_path: "/thanks",
+      display_name: "thanks",
+      currency: "EUR",
+    });
+    expect(pageAgain.status).toBe(200);
     const pageGoal = (await new GoalsRepository(env.DB, ownerId).list(domain)).find(
       (g) => g.name === "thanks",
     );
     expect(pageGoal?.currency).toBeNull();
+  });
 
-    const bad = await put({ goal_type: "event", event_name: "x", currency: "XXX" });
-    expect(bad.status).toBe(400);
+  test("adding a currency to a goal that has none → 409", async () => {
+    const domain = `nocol-${crypto.randomUUID().slice(0, 8)}.dev`;
+    await request("/api/v1/sites", "POST", { domain });
+    const put = (body: Record<string, unknown>) =>
+      request("/api/v1/sites/goals", "PUT", { site_id: domain, ...body });
+
+    await put({ goal_type: "event", event_name: "buy" });
+    const conflict = await put({ goal_type: "event", event_name: "buy", currency: "USD" });
+    expect(conflict.status).toBe(409);
+    await expect(conflict.json()).resolves.toEqual({
+      error:
+        "Goal already exists with no currency. Delete the goal and create it again to change its currency.",
+    });
+    expect((await new GoalsRepository(env.DB, ownerId).list(domain))[0].currency).toBeNull();
   });
 });

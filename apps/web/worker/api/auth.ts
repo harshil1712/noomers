@@ -7,9 +7,9 @@ function invalidKey() {
 /**
  * Bearer-token gate for the Plausible-compatible APIs.
  *
- * `scope "stats"` (Read-only in the UI) gates /api/v1/query; `scope "sites"`
- * (Full access) gates /api/v1/*. A dashboard-managed `nmr_` key with scope
- * "sites" also satisfies "stats". Keys are created in Settings → API keys.
+ * `scope "stats"` (Read-only in the UI) gates reads across /api/v1; `scope
+ * "sites"` (Full access) gates writes too. A dashboard-managed `nmr_` key with
+ * scope "sites" also satisfies "stats". Keys are created in Settings → API keys.
  */
 export async function requireAPIKey(
   request: Request,
@@ -18,16 +18,29 @@ export async function requireAPIKey(
 ): Promise<Response | { ownerId: string; scope: ApiKeyScope }> {
   const authorization = request.headers.get("Authorization") ?? "";
   const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-  if (!token) return invalidKey();
+  if (!token || !token.startsWith("nmr_")) return invalidKey();
 
-  if (token.startsWith("nmr_")) {
-    const repository = new ApiKeysRepository(env.DB);
-    const row = await repository.findActiveByHash(await hashApiKey(token));
-    if (row && (row.scope === "sites" || row.scope === scope)) {
-      await repository.touch(row.id);
-      return { ownerId: row.ownerId, scope: row.scope };
-    }
+  const repository = new ApiKeysRepository(env.DB);
+  const row = await repository.findActiveByHash(await hashApiKey(token));
+  if (!row) return invalidKey();
+
+  if (row.scope !== "sites" && row.scope !== scope) {
+    return Response.json(
+      {
+        error: "This API key is read-only. Use a full-access key from Settings → API keys.",
+      },
+      { status: 401 },
+    );
   }
 
-  return invalidKey();
+  const { success } = await env.RATE_LIMITER.limit({ key: `api:${row.ownerId}` });
+  if (!success) {
+    return Response.json(
+      { error: "Rate limit exceeded. Try again in a minute." },
+      { status: 429, headers: { "Retry-After": "60" } },
+    );
+  }
+
+  await repository.touch(row.id);
+  return { ownerId: row.ownerId, scope: row.scope };
 }
