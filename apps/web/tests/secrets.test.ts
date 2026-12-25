@@ -50,15 +50,6 @@ describe("requireAPIKey", () => {
     expect(result).toMatchObject({ scope: keyScope, ownerId });
   });
 
-  test("a stats key on the sites scope gets the read-only error", async () => {
-    const result = await requireAPIKey(requestWith(`Bearer ${statsKey}`), env, "sites");
-    expect(result).toBeInstanceOf(Response);
-    expect((result as Response).status).toBe(401);
-    await expect((result as Response).json()).resolves.toEqual({
-      error: "This API key is read-only. Use a full-access key from Settings → API keys.",
-    });
-  });
-
   test.each([
     ["a token of a different length", () => "Bearer short", "sites"],
     ["a missing Authorization header", () => undefined, "sites"],

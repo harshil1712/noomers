@@ -6,7 +6,7 @@ import { ApiKeysRepository } from "../worker/api-keys/repository";
 import type { R2SQLAPI } from "../worker/analytics/r2-sql";
 import { createApp } from "../worker/app";
 import { handleMcp } from "../worker/routes/mcp";
-import { migrate, seedApiKey, seedSite, seedUser } from "./helpers";
+import { failingDb, migrate, seedApiKey, seedSite, seedUser } from "./helpers";
 
 const ORIGIN = "https://worker.test";
 const CONFIGURED_ORIGIN = "http://localhost:8787"; // BETTER_AUTH_URL in vitest.wrangler.jsonc
@@ -39,7 +39,7 @@ function mcpFetch(input: RequestInfo | URL, init?: RequestInit) {
 
 function analyticsFetch(analytics: () => R2SQLAPI) {
   return (input: RequestInfo | URL, init?: RequestInit) =>
-    handleMcp(new Request(input, init), env, analytics);
+    handleMcp(new Request(input, init), env, createExecutionContext(), analytics, "domain");
 }
 
 async function connect(
@@ -181,7 +181,9 @@ describe("HTTP surface", () => {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
       }),
       { ...env, RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: false }) } as never },
+      createExecutionContext(),
       () => ({}) as never,
+      "domain",
     );
     expect(res.status).toBe(429);
     expect(res.headers.get("Retry-After")).toBe("60");
@@ -327,6 +329,30 @@ describe("query_stats mapping and error handling", () => {
     expect(toolText(result)).toContain('Unsupported dimension "visit:contry". Supported: ');
     expect(getBasicMetrics).not.toHaveBeenCalled();
   });
+
+  test.each(["list_sites", "create_site"] as const)(
+    "a D1 failure during %s is not leaked",
+    async (tool) => {
+      const actor = await freshActor();
+      const client = await connect(tool === "create_site" ? actor.sites : actor.stats, {
+        fetch: (input, init) =>
+          handleMcp(
+            new Request(input, init),
+            { ...env, DB: failingDb(env.DB, "FROM sites") },
+            createExecutionContext(),
+            () => ({}) as never,
+            "domain",
+          ),
+      });
+      const result = await callTool(
+        client,
+        tool,
+        tool === "create_site" ? { domain: "db-fail.example" } : {},
+      );
+      expect(result.isError).toBe(true);
+      expect(toolText(result)).toBe("Something went wrong. Try again.");
+    },
+  );
 
   test("an unexpected internal error is not leaked", async () => {
     const actor = await freshActor();

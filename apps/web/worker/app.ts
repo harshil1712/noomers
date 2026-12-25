@@ -150,9 +150,9 @@ export function createApp(options: AppOptions = {}) {
     handleMcp(
       c.req.raw,
       c.env,
+      c.executionCtx as ExecutionContext,
       sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
       c.get("siteIdentityMode"),
-      c.executionCtx as ExecutionContext,
     ),
   );
 
@@ -226,7 +226,7 @@ export function createApp(options: AppOptions = {}) {
   if (options.additionalRoutes) app.route("/", options.additionalRoutes);
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
-  // MCP discovery endpoints are not served — plain JSON 404, never the SPA.
+  // Unmatched /.well-known/* paths return JSON 404, never the SPA.
   app.all("/.well-known/*", (c) => c.json({ error: "not found" }, 404));
 
   // Fallback: anything worker-routed but unmatched (e.g. a /*.js slip through

@@ -10,7 +10,7 @@ import { validateTeamId } from "../sites/team";
 import { GoalsRepository, type Goal, type GoalType } from "../goals/repository";
 import { SavedFunnelsRepository } from "../saved-funnels/repository";
 import { trackerSnippet } from "../../src/lib/tracker-snippet";
-import { BasinNotConfiguredError } from "../lib/context";
+import { BasinNotConfiguredError, InvalidInputError } from "../lib/context";
 import {
   echoValue,
   executeStatsQuery,
@@ -48,16 +48,17 @@ function snippet(ctx: OperationContext, site: Site): string {
   );
 }
 
-function resolveAnalytics(ctx: OperationContext): R2SQLAPI {
-  let sessions: R2SQLAPI | undefined;
+function analyticsOrUndefined(ctx: OperationContext): R2SQLAPI | undefined {
   try {
-    sessions = ctx.analytics?.();
+    return ctx.analytics?.();
   } catch (error) {
-    if (error instanceof BasinNotConfiguredError) {
-      throw new OperationError(503, "Basin SQL is not configured");
-    }
+    if (error instanceof BasinNotConfiguredError) return undefined;
     throw error;
   }
+}
+
+function resolveAnalytics(ctx: OperationContext): R2SQLAPI {
+  const sessions = analyticsOrUndefined(ctx);
   if (!sessions) throw new OperationError(503, "Basin SQL is not configured");
   return sessions;
 }
@@ -94,8 +95,10 @@ export async function listSites(
       },
     };
   } catch (error) {
-    if (error instanceof OperationError) throw error;
-    throw new OperationError(400, error instanceof Error ? error.message : "Invalid request");
+    if (error instanceof InvalidInputError) {
+      throw new OperationError(400, error.message);
+    }
+    throw error;
   }
 }
 
@@ -118,18 +121,19 @@ export async function createSite(
     });
     return { ...siteResponse(site), tracker_snippet: snippet(ctx, site) };
   } catch (error) {
-    if (error instanceof OperationError) throw error;
-    throw new OperationError(400, error instanceof Error ? error.message : "Invalid request");
+    if (error instanceof InvalidInputError) {
+      throw new OperationError(400, error.message);
+    }
+    throw error;
   }
 }
 
 export async function getSite(ctx: OperationContext, siteId: string) {
-  const site = await new SitesRepository(ctx.env.DB).get(siteId, ctx.ownerId);
-  if (!site) throw new OperationError(404, "Site not found");
+  const site = await requireSite(ctx, siteId);
   return { ...siteResponse(site), tracker_snippet: snippet(ctx, site) };
 }
 
-export function goalResponse(goal: Goal) {
+function goalResponse(goal: Goal) {
   const isEvent = goal.type === "event";
   return {
     id: goal.id,
@@ -180,13 +184,13 @@ export async function listGoals(
 export async function createGoal(
   ctx: OperationContext,
   input: {
-    site_id?: string;
-    goal_type?: string;
-    event_name?: string;
-    page_path?: string;
-    display_name?: string;
-    custom_props?: Record<string, string>;
-    currency?: unknown;
+    site_id?: string | null;
+    goal_type?: string | null;
+    event_name?: string | null;
+    page_path?: string | null;
+    display_name?: string | null;
+    custom_props?: Record<string, string> | null;
+    currency?: string | null;
   },
 ) {
   const site = await requireSite(ctx, input.site_id || "");
@@ -204,8 +208,7 @@ export async function createGoal(
   }
   let requestedCurrency: string | undefined;
   if (type === "event" && input.currency != null) {
-    const parsed = z.string().safeParse(input.currency);
-    const currency = parsed.success ? parsed.data.toUpperCase() : "";
+    const currency = input.currency.toUpperCase();
     if (!Intl.supportedValuesOf("currency").includes(currency)) {
       throw new OperationError(400, "Invalid goal currency.");
     }
@@ -249,7 +252,10 @@ export async function createGoal(
       currency: requestedCurrency,
     });
   } catch (error) {
-    throw new OperationError(400, error instanceof Error ? error.message : "Invalid request");
+    if (error instanceof InvalidInputError) {
+      throw new OperationError(400, error.message);
+    }
+    throw error;
   }
   if (!goal) throw new OperationError(404, "Site not found");
   return { domain: canonicalSiteId, ...goalResponse(goal) };
@@ -266,7 +272,10 @@ export interface StatsQueryInput {
   pagination?: { limit?: number; offset?: number };
 }
 
-export async function runStatsQuery(ctx: OperationContext, input: StatsQueryInput) {
+async function requireSiteFromBody(
+  ctx: OperationContext,
+  input: { site_id?: unknown },
+): Promise<Site> {
   if (input === null || Array.isArray(input) || !(input instanceof Object)) {
     throw new OperationError(400, "Request body must be an object");
   }
@@ -274,19 +283,12 @@ export async function runStatsQuery(ctx: OperationContext, input: StatsQueryInpu
   if (!parsedId.success) {
     throw new OperationError(400, "site_id is required");
   }
-  const site = await new SitesRepository(ctx.env.DB).get(parsedId.data, ctx.ownerId);
-  if (!site) throw new OperationError(404, "Site not found");
-  let sessions: R2SQLAPI | undefined;
-  let basinMissing = false;
-  try {
-    sessions = ctx.analytics?.();
-  } catch (error) {
-    if (error instanceof BasinNotConfiguredError) {
-      basinMissing = true;
-    } else {
-      throw error;
-    }
-  }
+  return requireSite(ctx, parsedId.data);
+}
+
+export async function runStatsQuery(ctx: OperationContext, input: StatsQueryInput) {
+  const site = await requireSiteFromBody(ctx, input);
+  const sessions = analyticsOrUndefined(ctx);
   const goals = await new GoalsRepository(ctx.env.DB, ctx.ownerId).list(site.domain);
   try {
     return await executeStatsQuery(
@@ -298,7 +300,7 @@ export async function runStatsQuery(ctx: OperationContext, input: StatsQueryInpu
     );
   } catch (error) {
     if (error instanceof StatsAPIError) {
-      if (basinMissing && error.message === "Basin SQL is not configured") {
+      if (sessions === undefined && error.message === "Basin SQL is not configured") {
         throw new OperationError(503, error.message);
       }
       throw new OperationError(400, error.message);
@@ -317,9 +319,7 @@ export interface FunnelInput {
 }
 
 export async function runFunnel(ctx: OperationContext, input: FunnelInput) {
-  if (input === null || Array.isArray(input) || !(input instanceof Object)) {
-    throw new OperationError(400, "Request body must be an object");
-  }
+  const site = await requireSiteFromBody(ctx, input);
   const unknownKey = Object.keys(input).find(
     (key) => !(FUNNEL_KEYS as readonly string[]).includes(key),
   );
@@ -329,12 +329,6 @@ export async function runFunnel(ctx: OperationContext, input: FunnelInput) {
       `Unknown key "${echoValue(unknownKey)}". Allowed: ${FUNNEL_KEYS.join(", ")}`,
     );
   }
-  const parsedId = z.string().min(1).safeParse(input.site_id);
-  if (!parsedId.success) {
-    throw new OperationError(400, "site_id is required");
-  }
-  const site = await new SitesRepository(ctx.env.DB).get(parsedId.data, ctx.ownerId);
-  if (!site) throw new OperationError(404, "Site not found");
   const parsed = funnelSteps.safeParse(input.steps);
   if (!parsed.success) {
     throw new OperationError(400, "steps must be 2 to 8 different pages or events");

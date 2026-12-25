@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate, seedSite, seedApiKey, seedUser } from "./helpers";
+import { failingDb, migrate, seedSite, seedApiKey, seedUser } from "./helpers";
 import { GoalsRepository } from "../worker/goals/repository";
 import { SINGLE_ORGANIZATION } from "../worker/sites/team";
 import { createApp } from "../worker/app";
@@ -118,6 +118,18 @@ describe("Plausible Sites API", () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: expect.any(String) });
+  });
+
+  test("a database failure is a 500 without internals", async () => {
+    const response = await createApp().request(
+      "https://analytics.example/api/v1/sites",
+      { headers: { Authorization: `Bearer ${authToken}` } },
+      { ...env, DB: failingDb(env.DB, "FROM sites") },
+    );
+    expect(response.status).toBe(500);
+    const body = await response.json<{ error: string }>();
+    expect(body.error).toBe("Something went wrong. Please try again.");
+    expect(body.error).not.toContain("d1 exploded");
   });
 
   test("gets, updates, and deletes a site", async () => {

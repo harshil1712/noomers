@@ -17,6 +17,27 @@ export async function migrate() {
 
 export const PASSWORD = "test-password-123";
 
+/** A D1 wrapper that rejects only statements whose SQL contains `match` —
+ * every other query (auth included) still reaches the real database. */
+export function failingDb(db: D1Database, match: string): D1Database {
+  const fail = () => Promise.reject(new Error("d1 exploded"));
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+    ({
+      bind: (...values: unknown[]) => wrap(statement.bind(...values)),
+      first: fail,
+      run: fail,
+      all: fail,
+      raw: fail,
+    }) as D1PreparedStatement;
+  return {
+    prepare: (sql: string) => (sql.includes(match) ? wrap(db.prepare(sql)) : db.prepare(sql)),
+    batch: (statements: D1PreparedStatement[]) => db.batch(statements),
+    exec: (sql: string) => db.exec(sql),
+    withSession: (bookmark?: D1SessionBookmark | D1SessionConstraint) => db.withSession(bookmark),
+    dump: () => db.dump(),
+  } as D1Database;
+}
+
 export async function signUp(email: string, captchaToken = "test-token") {
   return SELF.fetch("https://x/api/auth/sign-up/email", {
     method: "POST",

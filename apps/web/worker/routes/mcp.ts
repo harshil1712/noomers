@@ -7,12 +7,7 @@ import { z } from "zod";
 import { insufficientScope } from "@cloudflare/workers-oauth-provider";
 import { checkApiRateLimit, requireAPIKey } from "../api/auth";
 import type { ApiKeyScope } from "../api-keys/repository";
-import {
-  createAuthorizationServer,
-  createResourceServer,
-  OAUTH_SCOPE_READ,
-  OAUTH_SCOPE_WRITE,
-} from "../oauth";
+import { createResourceServer, OAUTH_SCOPE_READ, OAUTH_SCOPE_WRITE } from "../oauth";
 import * as operations from "../api/operations";
 import {
   OperationError,
@@ -84,15 +79,6 @@ async function runTool<T>(name: string, fn: () => Promise<T>) {
       isError: true as const,
       content: [{ type: "text" as const, text: "Something went wrong. Try again." }],
     };
-  }
-}
-
-function allowedOriginHostnames(env: Env): string[] {
-  try {
-    const hostname = new URL(env.BETTER_AUTH_URL).hostname;
-    return hostname ? [hostname] : [];
-  } catch {
-    return [];
   }
 }
 
@@ -341,10 +327,26 @@ function buildServer(ctx: OperationContext, scope: ApiKeyScope): McpServer {
   return server;
 }
 
-const NOOP_CTX = {
-  waitUntil(_promise: Promise<unknown>) {},
-  passThroughOnException() {},
-} as ExecutionContext;
+function serve(
+  request: Request,
+  env: Env,
+  ownerId: string,
+  scope: ApiKeyScope,
+  sessionAnalytics: () => R2SQLAPI,
+  siteIdentityMode: SiteIdentityMode,
+): Promise<Response> {
+  const ctx: OperationContext = {
+    env,
+    ownerId,
+    analytics: sessionAnalytics,
+    siteIdentityMode,
+    origin: new URL(request.url).origin,
+  };
+  return createMcpHandler(() => buildServer(ctx, scope), {
+    responseMode: "json",
+    maxRequestBodySize: 64 * 1024,
+  }).fetch(request);
+}
 
 /**
  * POST/GET /mcp — API-key- or OAuth-authenticated MCP endpoint over
@@ -354,18 +356,18 @@ const NOOP_CTX = {
 export async function handleMcp(
   request: Request,
   env: Env,
+  executionCtx: ExecutionContext,
   sessionAnalytics: () => R2SQLAPI,
-  siteIdentityMode: SiteIdentityMode = "domain",
-  executionCtx?: ExecutionContext,
+  siteIdentityMode: SiteIdentityMode,
 ): Promise<Response> {
-  const rejected = originValidationResponse(request, allowedOriginHostnames(env));
+  const rejected = originValidationResponse(request, [new URL(env.BETTER_AUTH_URL).hostname]);
   if (rejected) return rejected;
   const authHeader = request.headers.get("Authorization") ?? "";
   const isApiKey = authHeader.startsWith("Bearer nmr_");
   if (!isApiKey && env.OAUTH_KV) {
-    return createResourceServer(env, createAuthorizationServer(env), {
+    return createResourceServer(env, {
       fetch: async (req, e, resourceCtx) => {
-        const ownerId = resourceCtx.auth.userId ?? resourceCtx.props.userId;
+        const ownerId = resourceCtx.props.userId;
         const limited = await checkApiRateLimit(e, ownerId);
         if (limited) return limited;
         if (!resourceCtx.auth.scope.includes(OAUTH_SCOPE_READ)) {
@@ -374,19 +376,9 @@ export async function handleMcp(
         const scope: ApiKeyScope = resourceCtx.auth.scope.includes(OAUTH_SCOPE_WRITE)
           ? "sites"
           : "stats";
-        const ctx: OperationContext = {
-          env: e,
-          ownerId,
-          analytics: sessionAnalytics,
-          siteIdentityMode,
-          origin: new URL(req.url).origin,
-        };
-        return createMcpHandler(() => buildServer(ctx, scope), {
-          responseMode: "json",
-          maxRequestBodySize: 64 * 1024,
-        }).fetch(req);
+        return serve(req, e, ownerId, scope, sessionAnalytics, siteIdentityMode);
       },
-    }).fetch(request, env, executionCtx ?? NOOP_CTX);
+    }).fetch(request, env, executionCtx);
   }
   const auth = await requireAPIKey(request, env, "stats");
   if (auth instanceof Response) {
@@ -397,16 +389,5 @@ export async function handleMcp(
     }
     return auth;
   }
-  const ctx: OperationContext = {
-    env,
-    ownerId: auth.ownerId,
-    analytics: sessionAnalytics,
-    siteIdentityMode,
-    origin: new URL(request.url).origin,
-  };
-  const handler = createMcpHandler(() => buildServer(ctx, auth.scope), {
-    responseMode: "json",
-    maxRequestBodySize: 64 * 1024,
-  });
-  return handler.fetch(request);
+  return serve(request, env, auth.ownerId, auth.scope, sessionAnalytics, siteIdentityMode);
 }

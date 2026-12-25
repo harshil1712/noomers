@@ -17,17 +17,17 @@ import type { Ctx } from "./routes/dashboard";
  * `offline_access` — the library issues refresh tokens regardless. */
 export const OAUTH_SCOPE_READ = "noomers:read";
 export const OAUTH_SCOPE_WRITE = "noomers:write";
-export const OAUTH_SCOPES = [OAUTH_SCOPE_READ, OAUTH_SCOPE_WRITE] as const;
+const OAUTH_SCOPES = [OAUTH_SCOPE_READ, OAUTH_SCOPE_WRITE] as const;
 
-export interface OAuthProps {
+interface OAuthProps {
   userId: string;
 }
 
-export function oauthIssuer(env: Env): string {
+function oauthIssuer(env: Env): string {
   return new URL(env.BETTER_AUTH_URL).origin;
 }
 
-export function oauthResource(env: Env): string {
+function oauthResource(env: Env): string {
   return `${oauthIssuer(env)}/mcp`;
 }
 
@@ -43,9 +43,9 @@ export function createAuthorizationServer(env: Env): OAuthAuthorizationServer<En
 
 export function createResourceServer(
   env: Env,
-  authServer: OAuthAuthorizationServer<Env>,
   handler: OAuthResourceHandler<Env, OAuthProps>,
 ): OAuthResourceServer<Env, OAuthProps> {
+  const authServer = createAuthorizationServer(env);
   return new OAuthResourceServer<Env, OAuthProps>({
     resourceMetadata: {
       resource: oauthResource(env),
@@ -57,7 +57,7 @@ export function createResourceServer(
     validateToken: (e) => async (resource, token) => {
       const validated = await authServer.validateToken(resource, token, e);
       if (validated === null) return null;
-      const ownerId = validated.userId ?? validated.props?.userId;
+      const ownerId = validated.props?.userId;
       // Verified + unsuspended — same bar API keys are held to. `null` makes
       // the host answer 401 invalid_token with the Bearer challenge.
       if (!ownerId || !(await isActiveUser(e.DB, ownerId))) return null;
@@ -78,8 +78,7 @@ function oauthApi(env: Env): OAuthHelpers {
  */
 export function handleAuthorizeRedirect(request: Request, env: Env): Response {
   if (!env.OAUTH_KV) return Response.json({ error: "not found" }, { status: 404 });
-  const qIndex = request.url.indexOf("?");
-  const raw = qIndex === -1 ? "" : request.url.slice(qIndex + 1);
+  const raw = new URL(request.url).search.slice(1);
   return new Response(null, {
     status: 302,
     headers: {
@@ -103,75 +102,10 @@ export function handleProtectedResourceMetadata(
   ctx: ExecutionContext,
 ): Promise<Response> {
   // The metadata route never reaches the handler.
-  const resource = createResourceServer(env, createAuthorizationServer(env), {
+  const resource = createResourceServer(env, {
     fetch: () => Response.json({ error: "not found" }, { status: 404 }),
   });
   return resource.fetch(request, env, ctx);
-}
-
-// --- Consent handles bound to the signed-in user ------------------------------
-// beginConsent() binds a handle only to the browser cookie; we additionally
-// bind it to session.userId with an HMAC so one signed-in user can never spend
-// another user's consent handle.
-
-function hmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  );
-}
-
-function base64urlEncode(bytes: ArrayBuffer): string {
-  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-}
-
-function base64urlDecode(value: string): Uint8Array<ArrayBuffer> | null {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
-  const padded = value.replaceAll("-", "+").replaceAll("_", "/");
-  try {
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  } catch {
-    return null;
-  }
-}
-
-async function signConsentHandle(env: Env, userId: string, rawHandle: string): Promise<string> {
-  const key = await hmacKey(env.BETTER_AUTH_SECRET);
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(`oauth-consent:${userId}:${rawHandle}`),
-  );
-  return `${rawHandle}.${base64urlEncode(signature)}`;
-}
-
-/** Returns the raw library handle, or null when the signature is missing or wrong. */
-async function verifyConsentHandle(
-  env: Env,
-  userId: string,
-  handle: string,
-): Promise<string | null> {
-  const parts = handle.split(".");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
-  const signature = base64urlDecode(parts[1]);
-  if (!signature) return null;
-  const key = await hmacKey(env.BETTER_AUTH_SECRET);
-  const ok = await crypto.subtle.verify(
-    "HMAC",
-    key,
-    signature,
-    new TextEncoder().encode(`oauth-consent:${userId}:${parts[0]}`),
-  );
-  return ok ? parts[0] : null;
 }
 
 /** Map consent/authorization errors onto the JSON contract the SPA consumes. */
@@ -196,13 +130,9 @@ function notFound(): Response {
 
 /** All consent helper headers (cookies, no-store, anti-framing) — never Location. */
 function consentHeaders(headers: Headers): Headers {
-  const out = new Headers();
-  for (const [name, value] of headers.entries()) {
-    // Preserve every consent header (including anti-framing CSP/X-Frame-Options
-    // and repeated Set-Cookie) except the redirect target and content type.
-    if (name === "location" || name === "content-type") continue;
-    out.append(name, value);
-  }
+  const out = new Headers(headers);
+  // The SPA answers JSON, not the redirect/HTML the consent helpers produce.
+  out.delete("location");
   out.set("Content-Type", "application/json");
   return out;
 }
@@ -219,10 +149,9 @@ export async function oauthRequest(c: Ctx, request: Request): Promise<Response> 
     const authRequest = await oauth.parseAuthRequest(authorize);
     const details = await oauth.describeConsent(authRequest);
     const consent = await oauth.beginConsent(authRequest);
-    const handle = await signConsentHandle(c.env, c.user.id, consent.handle);
     return new Response(
       JSON.stringify({
-        handle,
+        handle: consent.handle,
         client_name: details.clientName,
         client_domain: details.clientDomain ?? null,
         redirect_host: details.redirectHost,
@@ -242,30 +171,22 @@ const decisionBody = z.strictObject({
   write: z.boolean(),
 });
 
-const INVALID_HANDLE = {
-  error: "This authorization request is invalid or expired. Start again from your app.",
-};
-
 /** POST /api/dashboard/oauth/decision */
 export async function oauthDecision(c: Ctx, request: Request): Promise<Response> {
   if (!c.env.OAUTH_KV) return notFound();
   const body = await readJsonBody(request, decisionBody);
   if (body instanceof Response) return body;
-  // Verify the user binding BEFORE the library consumes the single-use
-  // handle — a bad signature leaves the KV record untouched.
-  const rawHandle = await verifyConsentHandle(c.env, c.user.id, body.handle);
-  if (!rawHandle) return Response.json(INVALID_HANDLE, { status: 400 });
   const oauth = oauthApi(c.env);
   try {
     if (body.decision === "deny") {
-      const denied = await oauth.denyConsent(request, rawHandle);
+      const denied = await oauth.denyConsent(request, body.handle);
       return new Response(JSON.stringify({ redirect_to: denied.redirectTo }), {
         status: 200,
         headers: consentHeaders(denied.headers),
       });
     }
     const scope = body.write ? [...OAUTH_SCOPES] : [OAUTH_SCOPE_READ];
-    const approved = await oauth.approveConsent(request, rawHandle, { scope });
+    const approved = await oauth.approveConsent(request, body.handle, { scope });
     // Client name is display metadata only; never fail approval over it.
     const clientName = await oauth
       .lookupClient(approved.request.clientId)
@@ -320,7 +241,6 @@ export async function listConnectedApps(c: Ctx): Promise<Response> {
       access: g.scope.includes(OAUTH_SCOPE_WRITE) ? "write" : "read",
       // The library stores Unix seconds; ApiKey.created_at is ms — match it.
       created_at: g.createdAt * 1000,
-      expires_at: g.expiresAt ? g.expiresAt * 1000 : null,
     }))
     .sort((a, b) => b.created_at - a.created_at);
   return Response.json({ connected_apps });

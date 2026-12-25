@@ -28,6 +28,16 @@ const siteBody = z.strictObject({
 });
 const createSiteBody = siteBody.extend({ team_id: z.string().optional() });
 
+const createGoalBody = z.strictObject({
+  site_id: z.string().nullish(),
+  goal_type: z.string().nullish(),
+  event_name: z.string().nullish(),
+  page_path: z.string().nullish(),
+  display_name: z.string().nullish(),
+  currency: z.string().nullish(),
+  custom_props: z.record(z.string(), z.string()).nullish(),
+});
+
 function notImplemented() {
   return Response.json({ error: "Not Implemented" }, { status: 501 });
 }
@@ -61,7 +71,7 @@ function operationErrorResponse(error: Error) {
   if (error instanceof OperationError) {
     return Response.json({ error: error.message }, { status: error.status });
   }
-  return badRequest(error.message);
+  throw error;
 }
 
 // ---------------------------------------------------------------------------
@@ -82,7 +92,7 @@ export async function listSites(c: C) {
       }),
     );
   } catch (error) {
-    return operationErrorResponse(error instanceof Error ? error : new Error("Invalid request"));
+    return operationErrorResponse(error as Error);
   }
 }
 
@@ -94,7 +104,7 @@ export async function createSite(c: C) {
     if (input instanceof Response) return input;
     return Response.json(await operations.createSite(operationContext(c, auth.ownerId), input));
   } catch (error) {
-    return operationErrorResponse(error instanceof Error ? error : new Error("Invalid request"));
+    return operationErrorResponse(error as Error);
   }
 }
 
@@ -106,7 +116,7 @@ export async function getSite(c: C) {
       await operations.getSite(operationContext(c, auth.ownerId), c.req.param("site_id") || ""),
     );
   } catch (error) {
-    return operationErrorResponse(error instanceof Error ? error : new Error("Invalid request"));
+    return operationErrorResponse(error as Error);
   }
 }
 
@@ -169,7 +179,7 @@ export async function listGoals(c: C) {
       }),
     );
   } catch (error) {
-    return operationErrorResponse(error instanceof Error ? error : new Error("Invalid request"));
+    return operationErrorResponse(error as Error);
   }
 }
 
@@ -177,10 +187,11 @@ export async function createGoal(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "sites");
   if (auth instanceof Response) return auth;
   try {
-    const input = (await c.req.raw.json()) as Parameters<typeof operations.createGoal>[1];
+    const input = await readJsonBody(c.req.raw, createGoalBody);
+    if (input instanceof Response) return input;
     return Response.json(await operations.createGoal(operationContext(c, auth.ownerId), input));
   } catch (error) {
-    return operationErrorResponse(error instanceof Error ? error : new Error("Invalid request"));
+    return operationErrorResponse(error as Error);
   }
 }
 
@@ -287,7 +298,7 @@ export async function listSavedFunnels(c: C) {
       ),
     );
   } catch (error) {
-    return operationErrorResponse(error instanceof Error ? error : new Error("Invalid request"));
+    return operationErrorResponse(error as Error);
   }
 }
 

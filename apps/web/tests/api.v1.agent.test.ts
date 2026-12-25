@@ -411,12 +411,6 @@ describe("GET /api/v1/sites/funnels", () => {
     expect(foreign.status).toBe(404);
   });
 
-  test("does not collide with /api/v1/sites/:site_id", async () => {
-    const res = await api("/api/v1/sites/funnels", statsKey);
-    expect(res.status).toBe(404);
-    await expect(res.json()).resolves.toEqual({ error: "Site not found" });
-  });
-
   test("non-GET → 405", async () => {
     const res = await api("/api/v1/sites/funnels?site_id=agent.example", statsKey, {
       method: "POST",

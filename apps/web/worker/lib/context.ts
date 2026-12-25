@@ -1,5 +1,7 @@
 import { R2SQLAPI } from "../analytics/r2-sql";
 
+export class InvalidInputError extends Error {}
+
 export class BasinNotConfiguredError extends Error {
   constructor() {
     super("Basin SQL is not configured (R2_SQL_* env vars missing)");

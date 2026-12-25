@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
 import { migrate, seedSite, seedGoal, seedApiKey, seedUser } from "./helpers";
 import { MAX_GOALS_PER_SITE } from "../worker/goals/repository";
@@ -100,6 +100,37 @@ describe("Plausible Sites goals API", () => {
     await expect(response.json()).resolves.toEqual({
       error: `A site can have at most ${MAX_GOALS_PER_SITE} goals.`,
     });
+  });
+
+  test.each([
+    ["null body", {}, "null", 400],
+    ["numeric event_name", { goal_type: "event", event_name: 42 }, undefined, 400],
+    [
+      "string custom_props",
+      { goal_type: "event", event_name: "buy", custom_props: "yes" },
+      undefined,
+      400,
+    ],
+    ["unknown key", { goal_type: "event", event_name: "buy", sneaky: 1 }, undefined, 400],
+    [
+      "over 4 KiB",
+      { goal_type: "event", event_name: "buy", display_name: "x".repeat(5 * 1024) },
+      undefined,
+      413,
+    ],
+  ] as const)("rejects %s without creating a goal", async (_name, fields, rawBody, status) => {
+    const domain = `validated-${crypto.randomUUID().slice(0, 8)}.example`;
+    const siteKey = await seedSite(domain, { ownerId });
+    const response = await SELF.fetch("https://analytics.example/api/v1/sites/goals", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${sitesKey}`, "Content-Type": "application/json" },
+      body: rawBody ?? JSON.stringify({ site_id: domain, ...fields }),
+    });
+    expect(response.status).toBe(status);
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM goals WHERE site_id = ?")
+      .bind(siteKey)
+      .first<{ n: number }>();
+    expect(count?.n).toBe(0);
   });
 
   test("rejects an event goal without an event_name", async () => {

@@ -1,3 +1,5 @@
+import { InvalidInputError } from "../lib/context";
+
 export const SINGLE_ORGANIZATION = {
   id: "default",
   name: "Default",
@@ -6,6 +8,6 @@ export const SINGLE_ORGANIZATION = {
 
 export function validateTeamId(teamId?: string | null): void {
   if (teamId && teamId !== SINGLE_ORGANIZATION.id) {
-    throw new Error(`team_id must be ${SINGLE_ORGANIZATION.id}.`);
+    throw new InvalidInputError(`team_id must be ${SINGLE_ORGANIZATION.id}.`);
   }
 }

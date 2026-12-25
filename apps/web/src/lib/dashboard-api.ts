@@ -75,7 +75,6 @@ export interface ConnectedApp {
   client_domain: string | null;
   access: "read" | "write";
   created_at: number;
-  expires_at: number | null;
 }
 
 export class DashboardApiError extends Error {

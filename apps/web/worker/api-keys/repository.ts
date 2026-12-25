@@ -34,10 +34,10 @@ export async function hashApiKey(key: string): Promise<string> {
 }
 
 /** Verified, unsuspended user predicate — shared by API-key and OAuth grant lookups. */
-export function activeUserCondition(now = new Date()) {
+function activeUserCondition() {
   return and(
     eq(user.emailVerified, true),
-    or(isNull(user.banned), eq(user.banned, false), lte(user.banExpires, now)),
+    or(isNull(user.banned), eq(user.banned, false), lte(user.banExpires, new Date())),
   );
 }
 
