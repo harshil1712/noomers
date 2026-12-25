@@ -808,13 +808,15 @@ test("the consent page shows the client, its domain and read-only default", asyn
   ).toBeVisible();
   await expect(page.getByText("Published by", { exact: false })).toBeVisible();
   await expect(page.getByText("Access will be sent to", { exact: false })).toBeVisible();
-  await expect(page.getByText("Read your analytics, sites and goals")).toBeVisible();
-  const writeBox = page.getByRole("checkbox", { name: "Also let it create sites and goals" });
-  await expect(writeBox).not.toBeChecked();
+  await expect(page.getByText("Signed in as", { exact: false })).toBeVisible();
+  await expect(page.getByText(owner.user.email, { exact: true })).toBeVisible();
+  await expect(page.getByText("See your analytics, sites and goals.")).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Read-only" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Read and create" })).not.toBeChecked();
   await expect(
     page.getByText("sends access to an app on your computer", { exact: false }),
   ).toHaveCount(0);
-  await writeBox.check();
+  await page.getByRole("radio", { name: "Read and create" }).check();
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   await expect.poll(() => decision).toEqual({ handle: "h1.sig", decision: "approve", write: true });
 });
@@ -938,6 +940,10 @@ test("settings shows and revokes connected apps, hiding them when unsupported", 
   await page.goto("/settings");
   await page.getByRole("tab", { name: "API keys" }).click();
   await expect(page.getByText("Connected apps")).toBeVisible();
+  await expect(
+    page.getByText("To connect an assistant, paste this address into its connector settings."),
+  ).toBeVisible();
+  await expect(page.getByText(`${new URL(page.url()).origin}/mcp`)).toBeVisible();
   await expect(page.getByText("Test Client", { exact: true })).toBeVisible();
   await expect(page.getByRole("list").getByText("Read-only", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Revoke", exact: true }).click();
@@ -950,4 +956,22 @@ test("settings shows and revokes connected apps, hiding them when unsupported", 
   await page.getByRole("tab", { name: "API keys" }).click();
   await expect(page.getByRole("heading", { name: "API keys" })).toBeVisible();
   await expect(page.getByText("Connected apps")).toHaveCount(0);
+});
+
+test("a directly opened settings section stays selected after back navigation", async ({
+  page,
+}) => {
+  await serveApp(page, true);
+  await page.goto("/settings?section=keys");
+  await expect(page.getByRole("tab", { name: "API keys" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("tab", { name: "Sites" }).click();
+  await expect(page.getByRole("tab", { name: "Sites" })).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  await expect(page.getByRole("tab", { name: "API keys" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 });

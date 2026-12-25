@@ -1,19 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import {
-  Badge,
-  Banner,
-  Button,
-  Checkbox,
-  LinkButton,
-  Loader,
-  Surface,
-  Text,
-} from "@cloudflare/kumo";
-import { CheckCircle } from "@phosphor-icons/react";
+import { Banner, Button, LinkButton, Loader, Radio, Surface, Text } from "@cloudflare/kumo";
+import { Warning } from "@phosphor-icons/react";
 import { dashboardApi } from "../../lib/dashboard-api";
 import type { OAuthConsentRequest } from "../../lib/dashboard-api";
+import { useSession } from "../../lib/auth-client";
 import { useDocumentTitle } from "../../lib/use-document-title";
+import { FormError } from "../../components/form-error";
 
 export const Route = createFileRoute("/_authed/connect")({
   validateSearch: (search: { request?: string }) => ({ request: search.request }),
@@ -27,9 +20,10 @@ function truncateName(name: string): string {
 function ConnectPage() {
   useDocumentTitle("Connect an app");
   const { request: rawRequest } = Route.useSearch();
+  const { data: session } = useSession();
   const [details, setDetails] = useState<OAuthConsentRequest | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [allowWrite, setAllowWrite] = useState(false);
+  const [access, setAccess] = useState<"read" | "write">("read");
   const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
   const [decisionError, setDecisionError] = useState<string | null>(null);
 
@@ -70,7 +64,7 @@ function ConnectPage() {
       const res = await dashboardApi.oauthDecision({
         handle: details.handle,
         decision,
-        write: allowWrite,
+        write: access === "write",
       });
       window.location.assign(res.redirect_to);
     } catch (error) {
@@ -87,13 +81,18 @@ function ConnectPage() {
             <Text variant="heading" size="lg" as="h1">
               Connect an app
             </Text>
-            <Banner variant="error" description={loadError} />
+            <FormError message={loadError} />
+            <Text variant="secondary" size="sm">
+              Go back to the app and start connecting again.
+            </Text>
             <LinkButton href="/dashboard" variant="secondary">
               Back to dashboard
             </LinkButton>
           </>
         ) : details === null ? (
-          <Loader size="base" aria-label="Loading authorization request" />
+          <div className="flex justify-center">
+            <Loader size="base" aria-label="Loading authorization request" />
+          </div>
         ) : (
           <>
             <div className="flex flex-col gap-2">
@@ -101,42 +100,50 @@ function ConnectPage() {
                 Connect {truncateName(details.client_name)} to noomers?
               </Text>
               {details.client_domain && (
-                <Text variant="secondary" size="sm">
-                  Published by <Badge variant="secondary">{details.client_domain}</Badge>
+                <Text variant="secondary" size="sm" DANGEROUS_className="break-words">
+                  Published by{" "}
+                  <span className="font-medium text-kumo-default">{details.client_domain}</span>
                 </Text>
               )}
               <Text variant="secondary" size="sm" DANGEROUS_className="break-words">
                 Access will be sent to{" "}
                 <span className="font-medium text-kumo-default">{details.redirect_host}</span>
               </Text>
+              {session?.user?.email && (
+                <Text variant="secondary" size="sm" DANGEROUS_className="break-words">
+                  Signed in as{" "}
+                  <span className="font-medium text-kumo-default">{session.user.email}</span>
+                </Text>
+              )}
             </div>
             {details.redirect_is_loopback && (
               <Banner
                 variant="alert"
+                size="sm"
+                icon={<Warning weight="fill" size={16} aria-hidden />}
                 description="This sends access to an app on your computer. Continue only if you just started connecting it."
               />
             )}
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle size={16} aria-hidden className="shrink-0" />
-                <Text size="sm">Read your analytics, sites and goals</Text>
-              </div>
-              <Checkbox
-                label="Also let it create sites and goals"
-                checked={allowWrite}
-                onCheckedChange={(checked) => setAllowWrite(checked === true)}
+            <Radio.Group
+              legend="Access"
+              appearance="card"
+              value={access}
+              onValueChange={(value) => setAccess(value === "write" ? "write" : "read")}
+              disabled={submitting !== null}
+            >
+              <Radio.Item
+                value="read"
+                label="Read-only"
+                description="See your analytics, sites and goals."
               />
-            </div>
-            {decisionError && <Banner variant="error" description={decisionError} />}
-            <div className="flex gap-3">
-              <Button
-                variant="primary"
-                loading={submitting === "approve"}
-                disabled={submitting !== null}
-                onClick={() => void decide("approve")}
-              >
-                Allow
-              </Button>
+              <Radio.Item
+                value="write"
+                label="Read and create"
+                description="Also create new sites and goals."
+              />
+            </Radio.Group>
+            <FormError message={decisionError} />
+            <div className="flex justify-end gap-2">
               <Button
                 variant="secondary"
                 loading={submitting === "deny"}
@@ -144,6 +151,14 @@ function ConnectPage() {
                 onClick={() => void decide("deny")}
               >
                 Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={submitting === "approve"}
+                disabled={submitting !== null}
+                onClick={() => void decide("approve")}
+              >
+                Allow
               </Button>
             </div>
           </>

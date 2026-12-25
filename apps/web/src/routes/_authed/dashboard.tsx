@@ -321,7 +321,7 @@ function Dashboard() {
                 { value: "funnel", label: "Funnel" },
                 { value: "realtime", label: "Realtime" },
               ]}
-              selectedValue={tab}
+              value={tab}
               onValueChange={(v) => setSearch({ tab: v as string })}
             />
             {tab !== "realtime" && (
@@ -855,7 +855,7 @@ function BreakdownPanel({
           <Tabs
             variant="underline"
             tabs={panel.tabs.map((t) => ({ value: t.card, label: t.label }))}
-            selectedValue={tab}
+            value={tab}
             onValueChange={(v) => setTab(v as typeof tab)}
           />
         )}
