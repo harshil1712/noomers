@@ -11,7 +11,20 @@ import { handleRealtimeRoute } from "./routes/realtime";
 import { handleTrackerScript } from "./routes/scripts";
 import { handleFavicon } from "./routes/favicon";
 import { sitesApi } from "./routes/v1-sites";
-import { handleStatsQuery, queryMethodNotAllowed } from "./routes/stats-query";
+import { handleMcp } from "./routes/mcp";
+import {
+  handleAuthorizationServerFetch,
+  handleAuthorizeRedirect,
+  handleProtectedResourceMetadata,
+} from "./oauth";
+import {
+  getMethodNotAllowed,
+  handleEventProps,
+  handleFunnel,
+  handleStatsQuery,
+  handleV1Realtime,
+  queryMethodNotAllowed,
+} from "./routes/stats-query";
 import { sessionAnalyticsFactory } from "./lib/context";
 import * as dashboard from "./routes/dashboard";
 import type { SiteIdentityMode } from "./sites/repository";
@@ -53,7 +66,13 @@ export function createApp(options: AppOptions = {}) {
     await requestId({ limitLength: 0 })(c, next);
     const id = c.get("requestId");
     if (id) c.header("X-Request-Id", id);
-    if (c.req.path.startsWith("/api/dashboard/") || c.req.path.startsWith("/api/v1/")) {
+    if (
+      c.req.path.startsWith("/api/dashboard/") ||
+      c.req.path.startsWith("/api/v1/") ||
+      c.req.path === "/mcp" ||
+      c.req.path === "/oauth/authorize" ||
+      c.req.path === "/oauth/token"
+    ) {
       c.header("Cache-Control", "no-store");
     }
   });
@@ -104,9 +123,63 @@ export function createApp(options: AppOptions = {}) {
     ),
   );
   app.all("/api/v1/query", queryMethodNotAllowed);
+  app.post("/api/v1/funnel", (c) =>
+    handleFunnel(
+      c.req.raw,
+      c.env,
+      sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
+    ),
+  );
+  app.all("/api/v1/funnel", queryMethodNotAllowed);
+  app.get("/api/v1/event-props", (c) =>
+    handleEventProps(
+      c.req.raw,
+      c.env,
+      sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
+    ),
+  );
+  app.all("/api/v1/event-props", getMethodNotAllowed);
+  app.get("/api/v1/realtime", (c) => handleV1Realtime(c.req.raw, c.env));
+  app.all("/api/v1/realtime", getMethodNotAllowed);
 
   // --- Plausible Sites API (v1) ----------------------------------------------
   app.route("/", sitesApi);
+
+  // --- MCP + OAuth -------------------------------------------------------------
+  app.all("/mcp", (c) =>
+    handleMcp(
+      c.req.raw,
+      c.env,
+      c.executionCtx as ExecutionContext,
+      sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
+      c.get("siteIdentityMode"),
+    ),
+  );
+
+  // OAuth 2.0 authorization server for MCP web assistants (requires OAUTH_KV).
+  app.get("/oauth/authorize", (c) => handleAuthorizeRedirect(c.req.raw, c.env));
+  app.use("/oauth/token", async (c, next) => {
+    if (c.req.method === "POST") return authRateLimit(c, next);
+    await next();
+  });
+  app.on(["POST", "OPTIONS"], "/oauth/token", async (c) => {
+    if (!c.env.OAUTH_KV) return c.json({ error: "not found" }, 404);
+    return handleAuthorizationServerFetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+  });
+  app.all("/oauth/*", (c) => c.json({ error: "not found" }, 404));
+
+  app.on(["GET", "HEAD", "OPTIONS"], "/.well-known/oauth-authorization-server", async (c, next) => {
+    if (!c.env.OAUTH_KV) return next();
+    return handleAuthorizationServerFetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+  });
+  app.on(
+    ["GET", "HEAD", "OPTIONS"],
+    "/.well-known/oauth-protected-resource/mcp",
+    async (c, next) => {
+      if (!c.env.OAUTH_KV) return next();
+      return handleProtectedResourceMetadata(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+    },
+  );
 
   // --- Tracker scripts --------------------------------------------------------
   app.get("/:script{[^/]+\\.js$}", (c) =>
@@ -153,6 +226,8 @@ export function createApp(options: AppOptions = {}) {
   if (options.additionalRoutes) app.route("/", options.additionalRoutes);
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+  // Unmatched /.well-known/* paths return JSON 404, never the SPA.
+  app.all("/.well-known/*", (c) => c.json({ error: "not found" }, 404));
 
   // Fallback: anything worker-routed but unmatched (e.g. a /*.js slip through
   // runWorkerFirst, or a static file) goes to assets — the SPA/asset layer,

@@ -51,7 +51,6 @@ describe("requireAPIKey", () => {
   });
 
   test.each([
-    ["a stats key on the sites scope", () => `Bearer ${statsKey}`, "sites"],
     ["a token of a different length", () => "Bearer short", "sites"],
     ["a missing Authorization header", () => undefined, "sites"],
     ["a Basic Authorization header", () => `Basic ${sitesKey}`, "sites"],
@@ -59,6 +58,8 @@ describe("requireAPIKey", () => {
     ["an unknown nmr_ key", () => "Bearer nmr_unknown", "stats"],
   ] as const)("rejects %s", async (_name, header, scope) => {
     const result = await requireAPIKey(requestWith(header()), env, scope);
-    expect(result).toMatchObject({ status: 401 });
+    expect(result).toBeInstanceOf(Response);
+    expect((result as Response).status).toBe(401);
+    await expect((result as Response).json()).resolves.toEqual({ error: "Invalid API key" });
   });
 });

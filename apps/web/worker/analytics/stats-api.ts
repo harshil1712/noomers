@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { ColumnMappings } from "./schema";
 import type {
   R2BreakdownOptions,
@@ -10,6 +11,7 @@ import type {
   SessionTimeBucket,
 } from "./r2-sql";
 import type { SearchFilters } from "../lib/types";
+import { InvalidInputError } from "../lib/context";
 import type { Goal } from "../goals/repository";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
@@ -18,7 +20,7 @@ import timezone from "dayjs/plugin/timezone";
 dayjs.extend(utc);
 dayjs.extend(timezone);
 
-const METRICS = [
+export const METRICS = [
   "visitors",
   "visits",
   "pageviews",
@@ -81,6 +83,21 @@ const DEVICE_TYPE_LABELS: Record<string, string> = {
   tablet: "Tablet",
 };
 
+// Public Stats API visit filter dimensions → internal SearchFilters keys.
+const VISIT_FILTER_DIMENSIONS = {
+  "visit:referrer": "referrer",
+  "visit:utm_source": "utmSource",
+  "visit:utm_medium": "utmMedium",
+  "visit:utm_campaign": "utmCampaign",
+  "visit:utm_term": "utmTerm",
+  "visit:utm_content": "utmContent",
+  "visit:country": "country",
+  "visit:browser": "browserName",
+  "visit:browser_version": "browserVersion",
+  "visit:device": "deviceType",
+} as const satisfies Record<string, keyof SearchFilters>;
+type VisitFilterDimension = keyof typeof VISIT_FILTER_DIMENSIONS;
+
 // Plausible-style labels for empty/raw visit dimension values, applied in the
 // Stats API response layer only.
 function formatVisitDimensionValue(dimension: VisitDimension, value: string): string {
@@ -95,7 +112,11 @@ function formatVisitDimensionValue(dimension: VisitDimension, value: string): st
 }
 type Dimension = ScalarDimension | TimeDimension | VisitDimension | "event:goal";
 type FilterOperator = "is" | "is_not" | "contains" | "contains_not";
-type StatsFilter = [FilterOperator, ScalarDimension, string[]];
+type StatsFilter = [
+  FilterOperator,
+  ScalarDimension | VisitFilterDimension | "event:goal",
+  string[],
+];
 
 interface StatsQuery {
   site_id: string;
@@ -114,7 +135,79 @@ interface BasicMetrics {
   events: number;
 }
 
-export class StatsAPIError extends Error {}
+export class StatsAPIError extends InvalidInputError {}
+
+const ROOT_KEYS = [
+  "site_id",
+  "metrics",
+  "date_range",
+  "dimensions",
+  "filters",
+  "order_by",
+  "include",
+  "pagination",
+] as const;
+export const FILTER_OPERATORS = ["is", "is_not", "contains", "contains_not"] as const;
+export const DATE_RANGE_PRESETS = [
+  "day",
+  "24h",
+  "7d",
+  "28d",
+  "30d",
+  "91d",
+  "month",
+  "6mo",
+  "12mo",
+  "year",
+  "all",
+] as const;
+export const SUPPORTED_DIMENSIONS = [
+  ...Object.keys(SCALAR_DIMENSIONS),
+  ...TIME_DIMENSIONS,
+  ...Object.keys(VISIT_DIMENSIONS),
+  "event:goal",
+  "event:props:<key>",
+];
+export const SUPPORTED_FILTER_DIMENSIONS = [
+  ...Object.keys(SCALAR_DIMENSIONS),
+  ...Object.keys(VISIT_FILTER_DIMENSIONS),
+  "event:goal",
+] as [
+  ScalarDimension | VisitFilterDimension | "event:goal",
+  ...(ScalarDimension | VisitFilterDimension | "event:goal")[],
+];
+export const SUPPORTED_FUNNEL_FILTER_DIMENSIONS = [
+  ...Object.keys(SCALAR_DIMENSIONS),
+  ...Object.keys(VISIT_FILTER_DIMENSIONS),
+] as [ScalarDimension | VisitFilterDimension, ...(ScalarDimension | VisitFilterDimension)[]];
+
+export function echoValue(value: unknown): string {
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+  return text.slice(0, 100);
+}
+
+export const PROP_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** Steps starting with "/" are pages; anything else is an event name. */
+export function stepList(maxLength: number) {
+  return z
+    .array(z.string().trim().min(1).max(maxLength, `Steps can be at most ${maxLength} characters.`))
+    .min(2)
+    .max(8)
+    .refine((steps) => new Set(steps).size === steps.length);
+}
+export const funnelSteps = stepList(2048);
+
+function isSupportedDimension(dimension: unknown): boolean {
+  return (
+    typeof dimension === "string" &&
+    (Object.hasOwn(SCALAR_DIMENSIONS, dimension) ||
+      (TIME_DIMENSIONS as readonly string[]).includes(dimension) ||
+      Object.hasOwn(VISIT_DIMENSIONS, dimension) ||
+      dimension === "event:goal" ||
+      /^event:props:[A-Za-z0-9_.-]{1,64}$/.test(dimension))
+  );
+}
 
 function formatRangeDate(
   value: Date,
@@ -182,7 +275,9 @@ export function parseDateRange(
     preserveStartMilliseconds = !startIsDate && start.getUTCMilliseconds() !== 0;
     preserveEndMilliseconds = !endIsDate && end.getUTCMilliseconds() !== 0;
   } else {
-    throw new StatsAPIError("Unsupported date_range");
+    throw new StatsAPIError(
+      `Unsupported date_range "${echoValue(value)}". Supported: ${DATE_RANGE_PRESETS.join(", ")}, or [start, end]`,
+    );
   }
   const values = Array.isArray(value) ? value : [];
   if (
@@ -228,71 +323,49 @@ function parseQuery(
   if (!value || typeof value !== "object")
     throw new StatsAPIError("Request body must be an object");
   const input = value as Record<string, unknown>;
-  const rootKeys = new Set([
-    "site_id",
-    "metrics",
-    "date_range",
-    "dimensions",
-    "filters",
-    "order_by",
-    "include",
-    "pagination",
-  ]);
-  if (Object.keys(input).some((key) => !rootKeys.has(key))) {
-    throw new StatsAPIError("Request body contains unknown keys");
+  const unknownKey = Object.keys(input).find(
+    (key) => !(ROOT_KEYS as readonly string[]).includes(key),
+  );
+  if (unknownKey !== undefined) {
+    throw new StatsAPIError(
+      `Unknown key "${echoValue(unknownKey)}". Allowed: ${ROOT_KEYS.join(", ")}`,
+    );
   }
   if (typeof input.site_id !== "string" || !input.site_id)
     throw new StatsAPIError("site_id is required");
-  if (
-    !Array.isArray(input.metrics) ||
-    input.metrics.length === 0 ||
-    input.metrics.some((metric) => !METRICS.includes(metric as Metric))
-  ) {
-    throw new StatsAPIError("metrics must contain supported metric names");
+  if (!Array.isArray(input.metrics) || input.metrics.length === 0) {
+    throw new StatsAPIError(`metrics must be a non-empty array. Supported: ${METRICS.join(", ")}`);
+  }
+  const badMetric = input.metrics.find((metric) => !METRICS.includes(metric as Metric));
+  if (badMetric !== undefined) {
+    throw new StatsAPIError(
+      `Unsupported metric "${echoValue(badMetric)}". Supported: ${METRICS.join(", ")}`,
+    );
   }
   if (new Set(input.metrics).size !== input.metrics.length) {
     throw new StatsAPIError("metrics must be unique");
   }
   const dimensions = input.dimensions ?? [];
-  if (
-    !Array.isArray(dimensions) ||
-    dimensions.some(
-      (dimension) =>
-        typeof dimension !== "string" ||
-        (!Object.hasOwn(SCALAR_DIMENSIONS, dimension) &&
-          !TIME_DIMENSIONS.includes(dimension as TimeDimension) &&
-          !Object.hasOwn(VISIT_DIMENSIONS, dimension) &&
-          dimension !== "event:goal" &&
-          !/^event:props:[A-Za-z0-9_.-]{1,64}$/.test(dimension)),
-    )
-  ) {
-    throw new StatsAPIError("At most one supported dimension can be queried");
+  if (!Array.isArray(dimensions)) {
+    throw new StatsAPIError(
+      `dimensions must be an array. Supported: ${SUPPORTED_DIMENSIONS.join(", ")}`,
+    );
+  }
+  const badDimension = dimensions.find((dimension) => !isSupportedDimension(dimension));
+  if (badDimension !== undefined) {
+    throw new StatsAPIError(
+      `Unsupported dimension "${echoValue(badDimension)}". Supported: ${SUPPORTED_DIMENSIONS.join(", ")}`,
+    );
   }
   if (new Set(dimensions).size !== dimensions.length) {
     throw new StatsAPIError("dimensions must be unique");
   }
   if (dimensions.length > 1) {
-    throw new StatsAPIError("At most one supported dimension can be queried");
+    throw new StatsAPIError(
+      `At most one dimension can be queried at a time (got ${dimensions.length})`,
+    );
   }
-  const filters = input.filters ?? [];
-  if (
-    !Array.isArray(filters) ||
-    filters.some(
-      (filter) =>
-        !Array.isArray(filter) ||
-        filter.length !== 3 ||
-        !["is", "is_not", "contains", "contains_not"].includes(filter[0]) ||
-        typeof filter[1] !== "string" ||
-        (filter[1] !== "event:goal" && !Object.hasOwn(SCALAR_DIMENSIONS, filter[1])) ||
-        (filter[1] === "event:goal" && filter[0] !== "is") ||
-        !Array.isArray(filter[2]) ||
-        filter[2].length === 0 ||
-        filter[2].length > 100 ||
-        filter[2].some((item) => typeof item !== "string"),
-    )
-  ) {
-    throw new StatsAPIError("filters contain an unsupported operator, dimension, or value list");
-  }
+  const filters = parseStatsFilters(input.filters ?? [], { allowGoal: true });
   const metrics = input.metrics as Metric[];
   if (
     input.pagination !== undefined &&
@@ -339,18 +412,27 @@ function parseQuery(
     throw new StatsAPIError("time_labels requires a time dimension");
   }
   const orderBy = (input.order_by ?? []) as StatsQuery["order_by"];
-  if (
-    !Array.isArray(orderBy) ||
-    orderBy.length > 1 ||
-    orderBy.some(
-      (item) =>
-        !Array.isArray(item) ||
-        item.length !== 2 ||
-        ![...metrics, ...dimensions].includes(item[0]) ||
-        !["asc", "desc"].includes(item[1]),
-    )
-  ) {
-    throw new StatsAPIError("order_by contains an unknown field or direction");
+  if (!Array.isArray(orderBy)) {
+    throw new StatsAPIError("order_by must be an array");
+  }
+  if (orderBy.length > 1) {
+    throw new StatsAPIError("At most one order_by clause is supported");
+  }
+  const allowedOrderFields = [...metrics, ...dimensions];
+  for (const item of orderBy) {
+    if (!Array.isArray(item) || item.length !== 2) {
+      throw new StatsAPIError("Each order_by entry must be a [field, direction] tuple");
+    }
+    if (!allowedOrderFields.includes(item[0])) {
+      throw new StatsAPIError(
+        `Unknown order_by field "${echoValue(item[0])}". Allowed: ${allowedOrderFields.join(", ")}`,
+      );
+    }
+    if (item[1] !== "asc" && item[1] !== "desc") {
+      throw new StatsAPIError(
+        `Unsupported order_by direction "${echoValue(item[1])}". Supported: asc, desc`,
+      );
+    }
   }
   const range = parseDateRange(input.date_range, reportingTimezone);
   return {
@@ -369,12 +451,78 @@ function parseQuery(
   };
 }
 
-function toR2Filters(filters: StatsQuery["filters"]): R2StatsFilter[] {
-  return filters.map(([operator, dimension, values]) => ({
-    operator,
-    field: SCALAR_DIMENSIONS[dimension].filter as keyof SearchFilters,
-    values,
-  }));
+/**
+ * Validates a Plausible `[operator, dimension, values]` filter list, shared by
+ * /api/v1/query (allowGoal) and /api/v1/funnel (no event:goal filters).
+ */
+export function parseStatsFilters(
+  rawFilters: unknown,
+  options: { allowGoal?: boolean } = {},
+): StatsFilter[] {
+  const supported = options.allowGoal
+    ? SUPPORTED_FILTER_DIMENSIONS
+    : SUPPORTED_FUNNEL_FILTER_DIMENSIONS;
+  if (!Array.isArray(rawFilters)) {
+    throw new StatsAPIError("filters must be an array");
+  }
+  for (const filter of rawFilters) {
+    if (!Array.isArray(filter) || filter.length !== 3) {
+      throw new StatsAPIError("Each filter must be a [operator, dimension, values] tuple");
+    }
+    if (!(FILTER_OPERATORS as readonly string[]).includes(filter[0])) {
+      throw new StatsAPIError(
+        `Unsupported filter operator "${echoValue(filter[0])}". Supported: ${FILTER_OPERATORS.join(", ")}`,
+      );
+    }
+    if (typeof filter[1] !== "string" || !supported.includes(filter[1])) {
+      throw new StatsAPIError(
+        `Unsupported filter dimension "${echoValue(filter[1])}". Supported: ${supported.join(", ")}`,
+      );
+    }
+    if (filter[1] === "event:goal" && filter[0] !== "is") {
+      throw new StatsAPIError(
+        `Unsupported filter operator "${echoValue(filter[0])}" for event:goal. Supported: is`,
+      );
+    }
+    if (
+      !Array.isArray(filter[2]) ||
+      filter[2].length === 0 ||
+      filter[2].length > 100 ||
+      filter[2].some((item: unknown) => typeof item !== "string")
+    ) {
+      throw new StatsAPIError("Filter values must be a non-empty array of at most 100 strings");
+    }
+  }
+  return rawFilters as StatsFilter[];
+}
+
+/**
+ * Maps a normalized StatsFilter list to Basin filters. Label values round-trip:
+ * the caller's `query.filters` echo keeps "Direct / None", "(not set)" and
+ * "Desktop", while the generated predicate sees '' and lowercase.
+ */
+export function toR2Filters(filters: StatsFilter[]): R2StatsFilter[] {
+  return filters.flatMap(([operator, dimension, values]) => {
+    if (dimension === "event:goal") return [];
+    const field = (
+      Object.hasOwn(SCALAR_DIMENSIONS, dimension)
+        ? SCALAR_DIMENSIONS[dimension as ScalarDimension].filter
+        : VISIT_FILTER_DIMENSIONS[dimension as VisitFilterDimension]
+    ) as keyof SearchFilters;
+    return [{ operator, field, values: values.map((v) => filterValue(operator, dimension, v)) }];
+  });
+}
+
+function filterValue(operator: FilterOperator, dimension: string, value: string): string {
+  if (operator === "is" || operator === "is_not") {
+    if (dimension === "visit:referrer" && value === "Direct / None") return "";
+    if (dimension === "visit:device") return value === "(not set)" ? "" : value.toLowerCase();
+    if (NOT_SET_VISIT_DIMENSIONS.has(dimension as VisitDimension) && value === "(not set)")
+      return "";
+    return value;
+  }
+  if (dimension === "visit:device") return value.toLowerCase();
+  return value;
 }
 
 function r2BreakdownOptions(

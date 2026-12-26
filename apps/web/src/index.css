@@ -121,6 +121,11 @@
   --color-kumo-line: var(--color-kumo-control-line);
 }
 
+[data-kumo-component="Radio"][data-kumo-part="item"] {
+  --color-kumo-line: var(--color-kumo-control-line);
+  --color-kumo-hairline: var(--color-kumo-control-line);
+}
+
 /* 3. Link variant="plain" hovers to 70% opacity (fails AA); use the
    darker/lighter brand text instead. */
 .hover\:text-kumo-link\/70:hover {

@@ -4,7 +4,7 @@ import { trackerSnippet } from "../../lib/tracker-snippet";
 import { toast } from "../../lib/toast";
 
 export function TrackerSnippetBlock({ siteId }: { siteId: string }) {
-  const snippet = trackerSnippet(siteId);
+  const snippet = trackerSnippet(siteId, location.origin);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(snippet);

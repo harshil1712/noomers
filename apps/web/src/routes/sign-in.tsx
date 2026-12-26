@@ -5,6 +5,7 @@ import { CheckCircle } from "@phosphor-icons/react";
 import { authClient } from "../lib/auth-client";
 import { usePublicConfig } from "../lib/public-config";
 import { authErrorFields } from "../lib/auth-errors";
+import { safeConnectNext } from "../lib/safe-next";
 import { useCaptchaForm } from "../lib/use-captcha-form";
 import AuthCard from "../components/auth-card";
 import { AuthLink } from "../components/auth-link";
@@ -19,30 +20,41 @@ const NOTICES: Record<Notice, string> = {
   "account-deleted": "Your account has been deleted.",
 };
 
+interface SignInSearch {
+  notice?: Notice;
+  next?: string;
+}
+
 export const Route = createFileRoute("/sign-in")({
-  validateSearch: (search: { notice?: string }) => ({
+  validateSearch: (search: { notice?: string; next?: string }): SignInSearch => ({
     notice:
       search.notice === "password-reset" || search.notice === "account-deleted"
         ? search.notice
         : undefined,
+    next: safeConnectNext(search.next),
   }),
   component: SignIn,
-  beforeLoad: async () => {
+  beforeLoad: async ({ search }) => {
     const { data: session } = await authClient.getSession();
-    if (session?.user) throw redirect({ to: "/dashboard" });
+    if (session?.user) {
+      if (search.next) throw redirect({ href: search.next });
+      throw redirect({ to: "/dashboard" });
+    }
   },
 });
 
 function SignIn() {
   const navigate = useNavigate();
-  const { notice } = Route.useSearch();
+  const { notice, next } = Route.useSearch();
   const { signupEnabled } = usePublicConfig();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
   const form = useCaptchaForm(
     (headers) => authClient.signIn.email({ email, password }, { headers }),
-    { onSuccess: () => navigate({ to: "/dashboard" }) },
+    {
+      onSuccess: () => (next ? navigate({ href: next }) : navigate({ to: "/dashboard" })),
+    },
   );
   const invalid = authErrorFields(form.error);
   const unverified = form.error?.code === "EMAIL_NOT_VERIFIED";
@@ -118,7 +130,7 @@ function SignIn() {
           Sign in
         </Button>
       </form>
-      <GoogleSignInButton />
+      <GoogleSignInButton callbackURL={next ?? "/dashboard"} />
     </AuthCard>
   );
 }

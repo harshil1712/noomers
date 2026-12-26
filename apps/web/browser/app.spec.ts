@@ -80,6 +80,8 @@ async function serveApp(page: Page, signedIn: boolean, dashboard = defaultDashbo
         return route.fulfill({ json: { funnels: [] } });
       case "api-keys":
         return route.fulfill({ json: { api_keys: [] } });
+      case "connected-apps":
+        return route.fulfill({ json: { connected_apps: [] } });
       default:
         return route.fulfill({ json: { countsByProperty: [], page: 1 } });
     }
@@ -780,4 +782,196 @@ test("a funnel can be saved, reopened and deleted", async ({ page }) => {
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByText("Couldn't load saved funnels.")).toHaveCount(0);
   await expect(page.getByLabel("Funnel name")).toBeVisible();
+});
+
+test("the consent page shows the client, its domain and read-only default", async ({ page }) => {
+  await serveApp(page, true);
+  await page.route("**/api/dashboard/oauth/request**", (route) =>
+    route.fulfill({
+      json: {
+        handle: "h1.sig",
+        client_name: "Test Client",
+        client_domain: "client.example",
+        redirect_host: "client.example",
+        redirect_is_loopback: false,
+      },
+    }),
+  );
+  let decision: { handle: string; decision: string; write: boolean } | null = null;
+  await page.route("**/api/dashboard/oauth/decision", (route) => {
+    decision = route.request().postDataJSON();
+    return route.fulfill({ json: { redirect_to: "https://client.example/callback?code=x" } });
+  });
+  await page.goto("/connect?request=client_id%3Dx");
+  await expect(
+    page.getByRole("heading", { name: "Connect Test Client to noomers?" }),
+  ).toBeVisible();
+  await expect(page.getByText("Published by", { exact: false })).toBeVisible();
+  await expect(page.getByText("Access will be sent to", { exact: false })).toBeVisible();
+  await expect(page.getByText("Signed in as", { exact: false })).toBeVisible();
+  await expect(page.getByText(owner.user.email, { exact: true })).toBeVisible();
+  await expect(page.getByText("See your analytics, sites and goals.")).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Read-only" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Read and create" })).not.toBeChecked();
+  await expect(
+    page.getByText("sends access to an app on your computer", { exact: false }),
+  ).toHaveCount(0);
+  await page.getByRole("radio", { name: "Read and create" }).check();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect.poll(() => decision).toEqual({ handle: "h1.sig", decision: "approve", write: true });
+});
+
+test("the consent page warns about loopback clients and renders names as text", async ({
+  page,
+}) => {
+  await serveApp(page, true);
+  const weirdName = "<img src=x onerror=alert(1)> ".padEnd(90, "y");
+  await page.route("**/api/dashboard/oauth/request**", (route) =>
+    route.fulfill({
+      json: {
+        handle: "h2.sig",
+        client_name: weirdName,
+        client_domain: "client.example",
+        redirect_host: "localhost",
+        redirect_is_loopback: true,
+      },
+    }),
+  );
+  await page.route("**/api/dashboard/oauth/decision", (route) =>
+    route.fulfill({ json: { redirect_to: "http://localhost:9876/cb?error=access_denied" } }),
+  );
+  await page.goto("/connect?request=client_id%3Dx");
+  const heading = page.getByRole("heading");
+  // The HTML-looking name is plain text, truncated, never an <img>.
+  await expect(heading).toContainText("<img src=x onerror=alert(1)>");
+  await expect(page.locator("main img, [role='main'] img, h1 img")).toHaveCount(0);
+  await expect(
+    page.getByText("sends access to an app on your computer", { exact: false }),
+  ).toBeVisible();
+  let decision: { decision: string } | null = null;
+  await page.route("**/api/dashboard/oauth/decision", (route) => {
+    decision = route.request().postDataJSON();
+    return route.fulfill({ json: { redirect_to: "http://localhost:9876/cb?error=access_denied" } });
+  });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.poll(() => decision?.decision).toBe("deny");
+});
+
+test("a signed-out visitor detours through sign-in and returns to /connect", async ({ page }) => {
+  await serveApp(page, false);
+  let signedIn = false;
+  await page.route("**/api/auth/sign-in/email", async (route) => {
+    signedIn = true;
+    await page.unroute("**/api/auth/get-session");
+    await page.route("**/api/auth/get-session", (r) => r.fulfill({ json: owner }));
+    return route.fulfill({ json: owner });
+  });
+  const requestParam = "client_id%3Dhttps%253A%252F%252Fclient.example%26state%3D123";
+  await page.goto(`/connect?request=${requestParam}`);
+  await expect(page).toHaveURL(/\/sign-in\?.*next=/);
+  const next = new URL(page.url()).searchParams.get("next") ?? "";
+  expect(next).toBe(`/connect?request=${requestParam}`);
+  await page.getByLabel("Email", { exact: false }).fill(owner.user.email);
+  await page.locator('input[autocomplete="current-password"]').fill("fixture-password");
+  await page.route("**/api/dashboard/oauth/request**", (route) =>
+    route.fulfill({
+      json: {
+        handle: "h3.sig",
+        client_name: "Test Client",
+        client_domain: "client.example",
+        redirect_host: "client.example",
+        redirect_is_loopback: false,
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  expect(signedIn).toBe(true);
+  await expect(page).toHaveURL(new RegExp(`/connect\\?request=${requestParam}`));
+  await expect(
+    page.getByRole("heading", { name: "Connect Test Client to noomers?" }),
+  ).toBeVisible();
+});
+
+for (const next of ["//evil.example", "1"]) {
+  test(`an unsafe sign-in next parameter is ignored: ${next}`, async ({ page }) => {
+    await serveApp(page, false);
+    await page.route("**/api/auth/sign-in/email", async (route) => {
+      await page.unroute("**/api/auth/get-session");
+      await page.route("**/api/auth/get-session", (r) => r.fulfill({ json: owner }));
+      return route.fulfill({ json: owner });
+    });
+    await page.goto("/sign-in?next=" + encodeURIComponent(next));
+    // The search validator drops it — the app never offers the next hop.
+    await page.getByLabel("Email", { exact: false }).fill(owner.user.email);
+    await page.locator('input[autocomplete="current-password"]').fill("fixture-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+  });
+}
+
+test("settings shows and revokes connected apps, hiding them when unsupported", async ({
+  page,
+}) => {
+  await serveApp(page, true);
+  let revoked = false;
+  let supported = true;
+  await page.route("**/api/dashboard/connected-apps**", (route) => {
+    if (!supported) return route.fulfill({ status: 404, json: { error: "Not found" } });
+    if (route.request().method() === "DELETE") {
+      revoked = true;
+      return route.fulfill({ json: { revoked: true } });
+    }
+    return route.fulfill({
+      json: {
+        connected_apps: revoked
+          ? []
+          : [
+              {
+                id: "g1",
+                client_name: "Test Client",
+                client_domain: "client.example",
+                access: "read",
+                created_at: 1767225600000,
+              },
+            ],
+      },
+    });
+  });
+  await page.goto("/settings");
+  await page.getByRole("tab", { name: "API keys" }).click();
+  await expect(page.getByText("Connected apps")).toBeVisible();
+  await expect(
+    page.getByText("To connect an assistant, paste this address into its connector settings."),
+  ).toBeVisible();
+  await expect(page.getByText(`${new URL(page.url()).origin}/mcp`)).toBeVisible();
+  await expect(page.getByText("Test Client", { exact: true })).toBeVisible();
+  await expect(page.getByRole("list").getByText("Read-only", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Revoke", exact: true }).click();
+  await page.getByRole("button", { name: "Revoke access" }).click();
+  await expect(page.getByText("No connected apps yet.")).toBeVisible();
+  expect(revoked).toBe(true);
+
+  supported = false;
+  await page.reload();
+  await page.getByRole("tab", { name: "API keys" }).click();
+  await expect(page.getByRole("heading", { name: "API keys" })).toBeVisible();
+  await expect(page.getByText("Connected apps")).toHaveCount(0);
+});
+
+test("a directly opened settings section stays selected after back navigation", async ({
+  page,
+}) => {
+  await serveApp(page, true);
+  await page.goto("/settings?section=keys");
+  await expect(page.getByRole("tab", { name: "API keys" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("tab", { name: "Sites" }).click();
+  await expect(page.getByRole("tab", { name: "Sites" })).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  await expect(page.getByRole("tab", { name: "API keys" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 });

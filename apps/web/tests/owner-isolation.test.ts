@@ -430,7 +430,19 @@ describe("owner isolation", () => {
   });
 
   test("key scopes are enforced across owners", async () => {
-    expect((await api("/api/v1/sites", aliceStatsKey)).status).toBe(401);
+    const list = await api("/api/v1/sites", aliceStatsKey);
+    expect(list.status).toBe(200);
+    const listBody = await list.json<{ sites: { domain: string }[] }>();
+    const listedDomains = listBody.sites.map((site) => site.domain);
+    expect(listedDomains).toEqual(expect.arrayContaining(aliceSites));
+    expect(listedDomains).not.toContain(bobSite);
+    const refusedWrite = await api("/api/v1/sites", aliceStatsKey, "POST", {
+      domain: "refused.example",
+    });
+    expect(refusedWrite.status).toBe(401);
+    await expect(refusedWrite.json()).resolves.toEqual({
+      error: "This API key is read-only. Use a full-access key from Settings → API keys.",
+    });
     expect(
       (
         await api("/api/v1/query", bobSitesKey, "POST", {

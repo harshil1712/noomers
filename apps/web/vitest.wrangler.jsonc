@@ -2,7 +2,7 @@
   "name": "noomers-web-test",
   "main": "worker/index.ts",
   "compatibility_date": "2025-06-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": {
     "binding": "ASSETS",
     "directory": "./tests/fixtures",
@@ -15,6 +15,7 @@
       "migrations_dir": "migrations",
     },
   ],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "oauth-kv" }],
   "durable_objects": {
     "bindings": [{ "name": "SITE_EVENTS", "class_name": "SiteEvents" }],
   },

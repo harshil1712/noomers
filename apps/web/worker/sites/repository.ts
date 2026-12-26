@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { InvalidInputError } from "../lib/context";
 import {
   emptyCollectionFilters,
   normalizeCollectionFilters,
@@ -59,9 +60,9 @@ interface SiteCollectionStatusRow {
   collection_filters: string | null;
 }
 
-export class SiteLimitError extends Error {}
-export class SiteConflictError extends Error {}
-export class InvalidTimezoneError extends Error {}
+export class SiteLimitError extends InvalidInputError {}
+export class SiteConflictError extends InvalidInputError {}
+export class InvalidTimezoneError extends InvalidInputError {}
 
 export const collectionFiltersSchema = z
   .object({
@@ -85,7 +86,7 @@ const DEFAULT_TRACKER_CONFIGURATION: TrackerScriptConfiguration = {
 export function normalizeDomain(value: string): string {
   const domain = value.trim().toLowerCase();
   if (!domain || domain.length > 253 || /[\s/:]/.test(domain)) {
-    throw new Error("A valid domain is required.");
+    throw new InvalidInputError("A valid domain is required.");
   }
   return domain;
 }
@@ -132,14 +133,14 @@ function mergeTrackerConfiguration(
   const result = { ...current };
   for (const [key, value] of Object.entries(input)) {
     if (!Object.hasOwn(DEFAULT_TRACKER_CONFIGURATION, key)) {
-      throw new Error(`Unknown tracker script option: ${key}`);
+      throw new InvalidInputError(`Unknown tracker script option: ${key}`);
     }
     if (key === "installation_type") {
       if (!["wordpress", "manual", "gtm", null].includes(value as never)) {
-        throw new Error("Invalid installation_type.");
+        throw new InvalidInputError("Invalid installation_type.");
       }
     } else if (typeof value !== "boolean") {
-      throw new Error(`Tracker script option ${key} must be a boolean.`);
+      throw new InvalidInputError(`Tracker script option ${key} must be a boolean.`);
     }
     Object.assign(result, { [key]: value });
   }
@@ -270,10 +271,10 @@ export class SitesRepository {
     const owner = this.owner(input.ownerId);
     const limit = input.limit ?? 100;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-      throw new Error("limit must be between 1 and 100.");
+      throw new InvalidInputError("limit must be between 1 and 100.");
     }
     if (input.after && input.before) {
-      throw new Error("Use either after or before, not both.");
+      throw new InvalidInputError("Use either after or before, not both.");
     }
     const cursor = input.after || input.before;
     const operator = input.before ? "<" : ">";
@@ -406,7 +407,7 @@ export class SitesRepository {
     const current = await this.get(currentDomain, owner);
     if (!current) return null;
     if (input.domain && normalizeDomain(input.domain) !== current.domain) {
-      throw new Error("Changing a site's domain is not supported.");
+      throw new InvalidInputError("Changing a site's domain is not supported.");
     }
     const next: Site = {
       domain: current.domain,

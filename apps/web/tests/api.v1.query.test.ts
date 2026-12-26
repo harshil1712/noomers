@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { hashApiKey } from "../worker/api-keys/repository";
+import { R2SQLAPI } from "../worker/analytics/r2-sql";
 import { handleStatsQuery, queryMethodNotAllowed } from "../worker/routes/stats-query";
 
 // Harness shim: keeps the { request, context } call shape while the Hono
@@ -98,6 +99,7 @@ function context(
             sql.includes('"api_keys"') ? apiKeyStatement : siteStatement,
           ),
         },
+        RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
       },
     },
     ...overrides,
@@ -665,7 +667,11 @@ describe("Plausible-compatible Stats API", () => {
   });
 
   test.each([
-    ["root", { unexpected: true }, "Request body contains unknown keys"],
+    [
+      "root",
+      { unexpected: true },
+      'Unknown key "unexpected". Allowed: site_id, metrics, date_range, dimensions, filters, order_by, include, pagination',
+    ],
     ["include", { include: { unexpected: true } }, "include contains unknown keys"],
     ["pagination", { pagination: { unexpected: 1 } }, "pagination contains unknown keys"],
     ["metrics", { metrics: ["visitors", "visitors"] }, "metrics must be unique"],
@@ -715,7 +721,7 @@ describe("Plausible-compatible Stats API", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
-      error: "filters contain an unsupported operator, dimension, or value list",
+      error: 'Unsupported filter operator "matches". Supported: is, is_not, contains, contains_not',
     });
   });
 
@@ -768,6 +774,126 @@ describe("Plausible-compatible Stats API", () => {
     await expect(response.json()).resolves.toEqual({
       error: "include options must be booleans",
     });
+  });
+});
+
+describe("specific validation errors", () => {
+  const METRICS_LIST =
+    "visitors, visits, pageviews, views_per_visit, bounce_rate, visit_duration, events, conversion_rate, total_revenue, average_revenue";
+  const DIMENSIONS_LIST =
+    "event:page, event:hostname, event:name, time, time:hour, time:day, time:week, time:month, visit:entry_page, visit:exit_page, visit:source, visit:referrer, visit:utm_source, visit:utm_medium, visit:utm_campaign, visit:utm_term, visit:utm_content, visit:country, visit:region_name, visit:city_name, visit:browser, visit:browser_version, visit:os, visit:os_version, visit:device, event:goal, event:props:<key>";
+  const FILTER_DIMENSIONS_LIST =
+    "event:page, event:hostname, event:name, visit:referrer, visit:utm_source, visit:utm_medium, visit:utm_campaign, visit:utm_term, visit:utm_content, visit:country, visit:browser, visit:browser_version, visit:device, event:goal";
+  const valid = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
+  const post = (body: unknown) => action({ request: request(body), context: context() } as never);
+
+  test.each([
+    [
+      "an unknown root key",
+      { ...valid, bogus: 1 },
+      'Unknown key "bogus". Allowed: site_id, metrics, date_range, dimensions, filters, order_by, include, pagination',
+    ],
+    [
+      "non-array metrics",
+      { ...valid, metrics: "visitors" },
+      `metrics must be a non-empty array. Supported: ${METRICS_LIST}`,
+    ],
+    [
+      "empty metrics",
+      { ...valid, metrics: [] },
+      `metrics must be a non-empty array. Supported: ${METRICS_LIST}`,
+    ],
+    [
+      "an unsupported metric",
+      { ...valid, metrics: ["clicks"] },
+      `Unsupported metric "clicks". Supported: ${METRICS_LIST}`,
+    ],
+    [
+      "non-array dimensions",
+      { ...valid, dimensions: "event:page" },
+      `dimensions must be an array. Supported: ${DIMENSIONS_LIST}`,
+    ],
+    [
+      "an unsupported dimension",
+      { ...valid, dimensions: ["visit:region"] },
+      `Unsupported dimension "visit:region". Supported: ${DIMENSIONS_LIST}`,
+    ],
+    [
+      "two dimensions",
+      { ...valid, dimensions: ["event:page", "time:day"] },
+      "At most one dimension can be queried at a time (got 2)",
+    ],
+    ["non-array filters", { ...valid, filters: "x" }, "filters must be an array"],
+    [
+      "a malformed filter tuple",
+      { ...valid, filters: [["is", "event:page"]] },
+      "Each filter must be a [operator, dimension, values] tuple",
+    ],
+    [
+      "an unsupported filter operator",
+      { ...valid, filters: [["matches", "event:page", [".*"]]] },
+      'Unsupported filter operator "matches". Supported: is, is_not, contains, contains_not',
+    ],
+    [
+      "an unsupported filter dimension",
+      { ...valid, filters: [["is", "visit:source", ["x"]]] },
+      `Unsupported filter dimension "visit:source". Supported: ${FILTER_DIMENSIONS_LIST}`,
+    ],
+    [
+      "a non-is operator on event:goal",
+      { ...valid, filters: [["contains", "event:goal", ["x"]]] },
+      'Unsupported filter operator "contains" for event:goal. Supported: is',
+    ],
+    [
+      "empty filter values",
+      { ...valid, filters: [["is", "event:page", []]] },
+      "Filter values must be a non-empty array of at most 100 strings",
+    ],
+    [
+      "an unsupported date_range",
+      { ...valid, date_range: "fortnight" },
+      'Unsupported date_range "fortnight". Supported: day, 24h, 7d, 28d, 30d, 91d, month, 6mo, 12mo, year, all, or [start, end]',
+    ],
+    ["non-array order_by", { ...valid, order_by: "visitors" }, "order_by must be an array"],
+    [
+      "multiple order_by clauses",
+      {
+        ...valid,
+        order_by: [
+          ["visitors", "asc"],
+          ["pageviews", "desc"],
+        ],
+      },
+      "At most one order_by clause is supported",
+    ],
+    [
+      "a malformed order_by entry",
+      { ...valid, order_by: [["visitors"]] },
+      "Each order_by entry must be a [field, direction] tuple",
+    ],
+    [
+      "an unknown order_by field",
+      { ...valid, order_by: [["clicks", "asc"]] },
+      'Unknown order_by field "clicks". Allowed: visitors',
+    ],
+    [
+      "an unsupported order_by direction",
+      { ...valid, order_by: [["visitors", "up"]] },
+      'Unsupported order_by direction "up". Supported: asc, desc',
+    ],
+  ])("rejects %s with a specific error", async (_name, body, error) => {
+    const response = await post(body);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error });
+  });
+
+  test("truncates an echoed offending value at 100 characters", async () => {
+    const response = await post({ ...valid, ["x".repeat(150)]: 1 });
+    expect(response.status).toBe(400);
+    const body = await response.json<{ error: string }>();
+    expect(body.error).toBe(
+      `Unknown key "${"x".repeat(100)}". Allowed: site_id, metrics, date_range, dimensions, filters, order_by, include, pagination`,
+    );
   });
 });
 
@@ -839,7 +965,7 @@ describe("visit:entry_page / visit:exit_page", () => {
       } as never);
       expect(res.status).toBe(400);
       await expect(res.json()).resolves.toMatchObject({
-        error: expect.stringContaining("At most one supported dimension"),
+        error: expect.stringContaining(`Unsupported dimension "${dimension}"`),
       });
     },
   );
@@ -988,7 +1114,7 @@ describe("visit dimensions", () => {
 
   test("visit dimension in filters → 400", async () => {
     const res = await action({
-      request: request(visitQuery({ filters: [["is", "visit:browser", ["Chrome"]]] })),
+      request: request(visitQuery({ filters: [["is", "visit:os", ["macOS"]]] })),
       context: context(),
     } as never);
     expect(res.status).toBe(400);
@@ -1371,4 +1497,148 @@ describe("revenue metrics", () => {
     const body = await res.json<{ results: { metrics: { value: number }[] }[] }>();
     expect(body.results[0].metrics[0].value).toBe(0);
   });
+});
+
+describe("visit filters → generated Basin SQL", () => {
+  // A real R2SQLAPI with a stubbed fetcher, so the assertions run against the
+  // actual SQL sent to Basin.
+  async function runQuery(body: Record<string, unknown>) {
+    const fetcher = vi.fn(
+      async () => new Response(JSON.stringify({ success: true, result: { rows: [] } })),
+    );
+    const api = new R2SQLAPI("acct", "bucket", "token", "noomers.events", fetcher as never);
+    const response = await action({
+      request: request(body),
+      context: context({ sessionAnalytics: api }),
+    } as never);
+    const sql = fetcher.mock.calls.length
+      ? (JSON.parse(fetcher.mock.calls[0][1].body as string).query as string)
+      : "";
+    return { response, sql };
+  }
+
+  const ROW_LEVEL: Record<string, string> = {
+    "visit:country": "country",
+    "visit:browser": "browser",
+    "visit:browser_version": "browser_version",
+    "visit:device": "device_type",
+  };
+  const VISIT_SOURCE: Record<string, string> = {
+    "visit:referrer": "referrer",
+    "visit:utm_source": "utm_source",
+    "visit:utm_medium": "utm_medium",
+    "visit:utm_campaign": "utm_campaign",
+    "visit:utm_term": "utm_term",
+    "visit:utm_content": "utm_content",
+  };
+
+  test.each([...Object.entries(ROW_LEVEL), ...Object.entries(VISIT_SOURCE)])(
+    "%s filters all four operators on %s",
+    async (dimension, column) => {
+      const value = dimension === "visit:device" ? "mobile" : "value-1";
+      const base = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
+
+      const single = await runQuery({ ...base, filters: [["is", dimension, [value]]] });
+      expect(single.response.status).toBe(200);
+      expect(single.sql).toContain(`${column} = '${value}'`);
+
+      const multi = await runQuery({ ...base, filters: [["is", dimension, [value, "other"]]] });
+      expect(multi.sql).toContain(`${column} IN ('${value}', 'other')`);
+
+      const negated = await runQuery({ ...base, filters: [["is_not", dimension, [value]]] });
+      expect(negated.sql).toContain(`${column} <> '${value}'`);
+
+      const contains = await runQuery({ ...base, filters: [["contains", dimension, ["sub"]]] });
+      expect(contains.sql).toContain(`strpos(${column}, 'sub') > 0`);
+
+      const containsNot = await runQuery({
+        ...base,
+        filters: [["contains_not", dimension, ["sub"]]],
+      });
+      expect(containsNot.sql).toContain(`strpos(${column}, 'sub') = 0`);
+    },
+  );
+
+  test("referrer and utm_* filters go through the visit-source CTE; row-level filters do not", async () => {
+    const base = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
+    for (const dimension of Object.keys(VISIT_SOURCE)) {
+      const { sql } = await runQuery({ ...base, filters: [["is", dimension, ["x"]]] });
+      expect(sql).toContain("visit_gaps");
+      expect(sql).toContain("FIRST_VALUE");
+    }
+    for (const dimension of Object.keys(ROW_LEVEL)) {
+      const { sql } = await runQuery({ ...base, filters: [["is", dimension, ["x"]]] });
+      expect(sql).not.toContain("visit_gaps");
+    }
+  });
+
+  test("filter values are escaped in the generated SQL", async () => {
+    const { sql } = await runQuery({
+      site_id: "example.com",
+      metrics: ["visitors"],
+      date_range: "7d",
+      filters: [
+        ["is", "visit:referrer", ["O'Reilly"]],
+        ["contains", "visit:utm_campaign", ["back\\slash"]],
+      ],
+    });
+    expect(sql).toContain("referrer = 'O''Reilly'");
+    expect(sql).toContain("strpos(utm_campaign, 'back\\\\slash') > 0");
+  });
+
+  test.each([
+    [["is", "visit:referrer", ["Direct / None"]], "referrer = ''"],
+    [["is_not", "visit:referrer", ["Direct / None"]], "referrer <> ''"],
+    [["is", "visit:utm_source", ["(not set)"]], "utm_source = ''"],
+    [["is", "visit:browser", ["(not set)"]], "browser = ''"],
+    [["is", "visit:browser_version", ["(not set)"]], "browser_version = ''"],
+    [["is", "visit:device", ["Desktop", "(not set)"]], "device_type IN ('desktop', '')"],
+    [["contains", "visit:device", ["Mob"]], "strpos(device_type, 'mob') > 0"],
+    [["is", "visit:country", ["US"]], "country = 'US'"],
+  ])("label values normalize in SQL: %j → %s", async (filter, predicate) => {
+    const { response, sql } = await runQuery({
+      site_id: "example.com",
+      metrics: ["visitors"],
+      date_range: "7d",
+      filters: [filter],
+    });
+    expect(response.status).toBe(200);
+    expect(sql).toContain(predicate);
+    // The normalized echo returns exactly what the caller sent.
+    const body = await response.json<{ query: { filters: unknown[] } }>();
+    expect(body.query.filters).toEqual([filter]);
+  });
+
+  test.each(["visit:source", "visit:os", "visit:entry_page"])(
+    "%s stays unsupported as a filter",
+    async (dimension) => {
+      const { response } = await runQuery({
+        site_id: "example.com",
+        metrics: ["visitors"],
+        date_range: "7d",
+        filters: [["is", dimension, ["x"]]],
+      });
+      expect(response.status).toBe(400);
+      const body = await response.json<{ error: string }>();
+      expect(body.error).toContain(`Unsupported filter dimension "${dimension}". Supported: `);
+      for (const supported of [
+        "event:page",
+        "event:hostname",
+        "event:name",
+        "visit:referrer",
+        "visit:utm_source",
+        "visit:utm_medium",
+        "visit:utm_campaign",
+        "visit:utm_term",
+        "visit:utm_content",
+        "visit:country",
+        "visit:browser",
+        "visit:browser_version",
+        "visit:device",
+        "event:goal",
+      ]) {
+        expect(body.error).toContain(supported);
+      }
+    },
+  );
 });

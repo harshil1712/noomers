@@ -23,6 +23,7 @@ check "token valid for account $A" "/accounts/$A/tokens/verify"
 check "Account · Workers Scripts · Write" "/accounts/$A/workers/subdomain"
 check "Account · D1 · Write" "/accounts/$A/d1/database"
 check "Account · Workers R2 Storage · Write" "/accounts/$A/r2/buckets"
+check "Account · Workers KV Storage · Write" "/accounts/$A/storage/kv/namespaces"
 check "Account · Secrets Store · Write" "/accounts/$A/secrets_store/stores"
 # Read probes: a GET proves read access to the area, not write — but these
 # are the closest read-only checks for the permissions deploy needs.

@@ -4,10 +4,13 @@ import { authorizeDashboard, getSessionUser, type SessionUser } from "../authz";
 import { sessionAnalyticsFactory } from "../lib/context";
 import { getFiltersFromSearchParams, paramsFromUrl } from "../lib/utils";
 import {
+  funnelSteps,
   getTimeBuckets,
   parseDateRange,
+  PROP_KEY_RE,
   resolveTimeDimension,
   StatsAPIError,
+  stepList,
 } from "../analytics/stats-api";
 import type { R2SQLAPI, SessionDimension, SessionMetricsRow } from "../analytics/r2-sql";
 import { SitesRepository, type SiteIdentityMode } from "../sites/repository";
@@ -17,6 +20,7 @@ import { createDashboardSite, updateDashboardSite, deleteDashboardSite } from ".
 import { readJsonBody } from "../lib/json-body";
 import { MAX_SAVED_FUNNELS_PER_SITE, SavedFunnelsRepository } from "../saved-funnels/repository";
 import { listApiKeys, createApiKey, revokeApiKey } from "./dashboard-api-keys";
+import { listConnectedApps, oauthDecision, oauthRequest, revokeConnectedApp } from "../oauth";
 
 const PAGE_SIZE = 10;
 
@@ -335,8 +339,6 @@ export async function mutateGoal(c: Ctx, request: Request) {
   return Response.json({ ok: true });
 }
 
-const PROP_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-
 /** GET /api/dashboard/props?event=<name>&key=<prop> */
 export async function props(c: Ctx, request: Request) {
   const u = searchParams(request);
@@ -367,16 +369,6 @@ export async function propKeys(c: Ctx, request: Request) {
     });
   return Response.json({ keys: keys.filter((key) => PROP_KEY_RE.test(key)) });
 }
-
-/** Steps starting with "/" are pages; anything else is an event name. */
-function stepList(maxLength: number) {
-  return z
-    .array(z.string().trim().min(1).max(maxLength, `Steps can be at most ${maxLength} characters.`))
-    .min(2)
-    .max(8)
-    .refine((steps) => new Set(steps).size === steps.length);
-}
-const funnelSteps = stepList(2048);
 
 /** GET /api/dashboard/funnel?steps=["/","signup"] */
 export async function funnel(c: Ctx, request: Request) {
@@ -526,5 +518,12 @@ export const dashboardApi = new Hono<{
   .get("/api/dashboard/api-keys", (c) => listApiKeys(c.get("ctx")))
   .post("/api/dashboard/api-keys", (c) => createApiKey(c.get("ctx"), c.req.raw))
   .delete("/api/dashboard/api-keys/:id", (c) => revokeApiKey(c.get("ctx"), c.req.param("id")))
+  // MCP web-assistant OAuth consent + connected-app management.
+  .get("/api/dashboard/oauth/request", (c) => oauthRequest(c.get("ctx"), c.req.raw))
+  .post("/api/dashboard/oauth/decision", (c) => oauthDecision(c.get("ctx"), c.req.raw))
+  .get("/api/dashboard/connected-apps", (c) => listConnectedApps(c.get("ctx")))
+  .delete("/api/dashboard/connected-apps/:id", (c) =>
+    revokeConnectedApp(c.get("ctx"), c.req.param("id")),
+  )
   // Single dynamic card route — after the explicit routes above.
   .get("/api/dashboard/:card", (c) => cardBreakdown(c.get("ctx"), c.req.raw, c.req.param("card")));

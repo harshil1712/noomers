@@ -3,10 +3,12 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { readJsonBody } from "../lib/json-body";
 import { requireAPIKey } from "../api/auth";
+import * as operations from "../api/operations";
+import { clientError, type OperationContext } from "../api/operations";
 import { SitesRepository, siteResponse, type SiteIdentityMode } from "../sites/repository";
-import { validateTeamId, SINGLE_ORGANIZATION } from "../sites/team";
+import { SINGLE_ORGANIZATION } from "../sites/team";
 import { deleteSite } from "../sites/service";
-import { GoalsRepository, type Goal, type GoalType } from "../goals/repository";
+import { GoalsRepository } from "../goals/repository";
 import { CustomPropertiesRepository } from "../custom-properties/repository";
 
 type C = Context<{
@@ -25,6 +27,16 @@ const siteBody = z.strictObject({
   tracker_script_configuration: z.record(z.string(), z.unknown()).optional(),
 });
 const createSiteBody = siteBody.extend({ team_id: z.string().optional() });
+
+const createGoalBody = z.strictObject({
+  site_id: z.string().nullish(),
+  goal_type: z.string().nullish(),
+  event_name: z.string().nullish(),
+  page_path: z.string().nullish(),
+  display_name: z.string().nullish(),
+  currency: z.string().nullish(),
+  custom_props: z.record(z.string(), z.string()).nullish(),
+});
 
 function notImplemented() {
   return Response.json({ error: "Not Implemented" }, { status: 501 });
@@ -46,59 +58,47 @@ async function requireSite(database: D1Database, siteId: string, ownerId: string
   return siteId ? new SitesRepository(database).get(siteId, ownerId) : null;
 }
 
+function operationContext(c: C, ownerId: string): OperationContext {
+  return {
+    env: c.env,
+    ownerId,
+    siteIdentityMode: c.get("siteIdentityMode") ?? "domain",
+    origin: new URL(c.req.url).origin,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // /api/v1/sites
 // ---------------------------------------------------------------------------
 
 export async function listSites(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
-  try {
-    const url = new URL(c.req.url);
-    validateTeamId(url.searchParams.get("team_id"));
-    const result = await new SitesRepository(c.env.DB).list({
-      ownerId: auth.ownerId,
-      after: url.searchParams.get("after") || undefined,
-      before: url.searchParams.get("before") || undefined,
+  const url = new URL(c.req.url);
+  return Response.json(
+    await operations.listSites(operationContext(c, auth.ownerId), {
+      team_id: url.searchParams.get("team_id"),
+      after: url.searchParams.get("after"),
+      before: url.searchParams.get("before"),
       limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
-    });
-    return Response.json({
-      sites: result.sites.map(({ domain, timezone }) => ({ domain, timezone })),
-      meta: {
-        after: result.after,
-        before: result.before,
-        limit: result.limit,
-      },
-    });
-  } catch (error) {
-    return badRequest(error instanceof Error ? error.message : "Invalid request");
-  }
+    }),
+  );
 }
 
 export async function createSite(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "sites");
   if (auth instanceof Response) return auth;
-  try {
-    const input = await readJsonBody(c.req.raw, createSiteBody);
-    if (input instanceof Response) return input;
-    validateTeamId(input.team_id);
-    const site = await new SitesRepository(c.env.DB, c.get("siteIdentityMode") ?? "domain").create({
-      domain: input.domain || "",
-      ownerId: auth.ownerId,
-      timezone: input.timezone,
-      trackerScriptConfiguration: input.tracker_script_configuration,
-    });
-    return Response.json(siteResponse(site));
-  } catch (error) {
-    return badRequest(error instanceof Error ? error.message : "Invalid request");
-  }
+  const input = await readJsonBody(c.req.raw, createSiteBody);
+  if (input instanceof Response) return input;
+  return Response.json(await operations.createSite(operationContext(c, auth.ownerId), input));
 }
 
 export async function getSite(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
-  const site = await new SitesRepository(c.env.DB).get(c.req.param("site_id") || "", auth.ownerId);
-  return site ? Response.json(siteResponse(site)) : notFound();
+  return Response.json(
+    await operations.getSite(operationContext(c, auth.ownerId), c.req.param("site_id") || ""),
+  );
 }
 
 export async function mutateSite(c: C) {
@@ -113,139 +113,55 @@ export async function mutateSite(c: C) {
       return Response.json(
         {
           deleted: "true",
+          site_key: result.siteKey,
           warning: "site tombstoned, but realtime-buffered data purge failed",
         },
         { status: 502 },
       );
     }
-    return Response.json({ deleted: "true" });
+    return Response.json({ deleted: "true", site_key: result.siteKey });
   }
   if (request.method !== "PUT") {
     return methodNotAllowed();
   }
-  try {
-    const input = await readJsonBody(request, siteBody);
-    if (input instanceof Response) return input;
-    const site = await new SitesRepository(c.env.DB).update(
-      c.req.param("site_id") || "",
-      auth.ownerId,
-      {
-        domain: input.domain,
-        timezone: input.timezone,
-        trackerScriptConfiguration: input.tracker_script_configuration,
-      },
-    );
-    return site ? Response.json(siteResponse(site)) : notFound();
-  } catch (error) {
-    return badRequest(error instanceof Error ? error.message : "Invalid request");
-  }
+  const input = await readJsonBody(request, siteBody);
+  if (input instanceof Response) return input;
+  const site = await new SitesRepository(c.env.DB).update(
+    c.req.param("site_id") || "",
+    auth.ownerId,
+    {
+      domain: input.domain,
+      timezone: input.timezone,
+      trackerScriptConfiguration: input.tracker_script_configuration,
+    },
+  );
+  return site ? Response.json(siteResponse(site)) : notFound();
 }
 
 // ---------------------------------------------------------------------------
 // /api/v1/sites/goals
 // ---------------------------------------------------------------------------
 
-function goalResponse(goal: Goal) {
-  const isEvent = goal.type === "event";
-  return {
-    id: goal.id,
-    goal_type: isEvent ? "event" : "page",
-    display_name: goal.name,
-    event_name: isEvent ? goal.value : null,
-    page_path: isEvent ? null : goal.value,
-    custom_props: goal.customProps,
-  };
-}
-
 export async function listGoals(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
   const url = new URL(c.req.url);
-  const siteId = url.searchParams.get("site_id") || "";
-  const site = await requireSite(c.env.DB, siteId, auth.ownerId);
-  if (!site) {
-    return notFound();
-  }
-  const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : 100;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-    return Response.json({ error: "limit must be between 1 and 100." }, { status: 400 });
-  }
-  const goals = await new GoalsRepository(c.env.DB, auth.ownerId).list(site.domain);
-  const after = url.searchParams.get("after");
-  const before = url.searchParams.get("before");
-  if (after && before) {
-    return Response.json({ error: "Use either after or before, not both." }, { status: 400 });
-  }
-  let start = after ? goals.findIndex((goal) => goal.id === after) + 1 : 0;
-  if (before) {
-    const index = goals.findIndex((goal) => goal.id === before);
-    start = Math.max(0, (index < 0 ? goals.length : index) - limit);
-  }
-  const page = goals.slice(start, start + limit);
-  return Response.json({
-    goals: page.map(goalResponse),
-    meta: {
-      after: start + page.length < goals.length ? page.at(-1)?.id || null : null,
-      before: start > 0 ? page[0]?.id || null : null,
-      limit,
-    },
-  });
+  return Response.json(
+    await operations.listGoals(operationContext(c, auth.ownerId), {
+      site_id: url.searchParams.get("site_id") || "",
+      after: url.searchParams.get("after"),
+      before: url.searchParams.get("before"),
+      limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
+    }),
+  );
 }
 
 export async function createGoal(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "sites");
   if (auth instanceof Response) return auth;
-  try {
-    const input = (await c.req.raw.json()) as {
-      site_id?: string;
-      goal_type?: "event" | "page";
-      event_name?: string;
-      page_path?: string;
-      display_name?: string;
-      custom_props?: Record<string, string>;
-      currency?: string;
-    };
-    const siteId = input.site_id || "";
-    const site = await requireSite(c.env.DB, siteId, auth.ownerId);
-    if (!site) {
-      return notFound();
-    }
-    const canonicalSiteId = site.domain;
-    const type: GoalType = input.goal_type === "page" ? "pageview" : "event";
-    if (input.goal_type !== "event" && input.goal_type !== "page") {
-      throw new Error("goal_type must be event or page.");
-    }
-    const value = type === "event" ? input.event_name : input.page_path;
-    if (!value)
-      throw new Error(type === "event" ? "event_name is required." : "page_path is required.");
-    const repository = new GoalsRepository(c.env.DB, auth.ownerId);
-    const customProps = input.custom_props || {};
-    const existing = (await repository.list(canonicalSiteId)).find(
-      (goal) =>
-        goal.type === type &&
-        goal.value === value.trim() &&
-        JSON.stringify(goal.customProps) ===
-          JSON.stringify(
-            Object.fromEntries(Object.entries(customProps).sort(([a], [b]) => a.localeCompare(b))),
-          ),
-    );
-    let goal: Goal | null = existing ?? null;
-    if (!goal) {
-      goal = await repository.create({
-        siteId: canonicalSiteId,
-        type,
-        value,
-        name:
-          input.display_name?.trim() || (type === "event" ? value.trim() : `Visit ${value.trim()}`),
-        customProps,
-        currency: input.currency,
-      });
-    }
-    if (!goal) return notFound();
-    return Response.json({ domain: canonicalSiteId, ...goalResponse(goal) });
-  } catch (error) {
-    return badRequest(error instanceof Error ? error.message : "Invalid request");
-  }
+  const input = await readJsonBody(c.req.raw, createGoalBody);
+  if (input instanceof Response) return input;
+  return Response.json(await operations.createGoal(operationContext(c, auth.ownerId), input));
 }
 
 export async function deleteGoal(c: C) {
@@ -280,7 +196,7 @@ async function siteFromInput(database: D1Database, siteId: string | File | null,
 }
 
 export async function listCustomProps(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
 
   const site = await siteFromInput(
@@ -339,8 +255,20 @@ export async function deleteCustomProp(c: C) {
 // Deferred / unsupported resources
 // ---------------------------------------------------------------------------
 
+/** GET /api/v1/sites/funnels?site_id= — saved funnels for the site. */
+export async function listSavedFunnels(c: C) {
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
+  if (auth instanceof Response) return auth;
+  return Response.json(
+    await operations.listSavedFunnels(
+      operationContext(c, auth.ownerId),
+      new URL(c.req.url).searchParams.get("site_id") || "",
+    ),
+  );
+}
+
 export async function listTeams(c: C) {
-  const auth = await requireAPIKey(c.req.raw, c.env, "sites");
+  const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
 
   return Response.json({
@@ -376,6 +304,12 @@ export async function deferredGuest(c: C) {
 // same as the React Router action guards did.
 // ---------------------------------------------------------------------------
 
+sites.onError((error) => {
+  const known = clientError(error);
+  if (known) return Response.json({ error: known.message }, { status: known.status });
+  throw error;
+});
+
 sites.get("/api/v1/sites", listSites);
 sites.post("/api/v1/sites", createSite);
 sites.all("/api/v1/sites", () => methodNotAllowed());
@@ -400,6 +334,9 @@ sites.put("/api/v1/sites/custom-props", createCustomProp);
 sites.all("/api/v1/sites/custom-props", () => methodNotAllowed());
 sites.delete("/api/v1/sites/custom-props/:property", deleteCustomProp);
 sites.all("/api/v1/sites/custom-props/:property", () => methodNotAllowed());
+
+sites.get("/api/v1/sites/funnels", listSavedFunnels);
+sites.all("/api/v1/sites/funnels", () => methodNotAllowed());
 
 sites.get("/api/v1/sites/:site_id", getSite);
 sites.on(["PUT", "DELETE"], "/api/v1/sites/:site_id", mutateSite);

@@ -1,3 +1,5 @@
+import { InvalidInputError } from "../lib/context";
+
 export type GoalType = "event" | "pageview";
 export const MAX_GOALS_PER_SITE = 20;
 
@@ -82,20 +84,20 @@ export class GoalsRepository {
     const name = input.name.trim();
     const value = input.value.trim();
     if (!input.siteId || !name || !value) {
-      throw new Error("Site, goal name, and match value are required.");
+      throw new InvalidInputError("Site, goal name, and match value are required.");
     }
     if (name.length > 80 || value.length > 256) {
-      throw new Error("Goal name or match value is too long.");
+      throw new InvalidInputError("Goal name or match value is too long.");
     }
     if (input.type !== "event" && input.type !== "pageview") {
-      throw new Error("Invalid goal type.");
+      throw new InvalidInputError("Invalid goal type.");
     }
     // Currency is dropped silently for page goals, matching Plausible.
     let currency: string | null = null;
     if (input.currency !== undefined && input.type === "event") {
       currency = input.currency.toUpperCase();
       if (!Intl.supportedValuesOf("currency").includes(currency)) {
-        throw new Error(`Invalid goal currency.`);
+        throw new InvalidInputError(`Invalid goal currency.`);
       }
     }
     const customProps = Object.fromEntries(
@@ -110,7 +112,7 @@ export class GoalsRepository {
           propertyValue.length > 256,
       )
     ) {
-      throw new Error("Invalid goal custom properties.");
+      throw new InvalidInputError("Invalid goal custom properties.");
     }
 
     const goal: Goal = {
@@ -146,7 +148,7 @@ export class GoalsRepository {
       .run();
     if (result.meta.changes === 0) {
       if (!(await this.ownedSite(goal.siteId))) return null;
-      throw new Error(`A site can have at most ${MAX_GOALS_PER_SITE} goals.`);
+      throw new InvalidInputError(`A site can have at most ${MAX_GOALS_PER_SITE} goals.`);
     }
     return goal;
   }

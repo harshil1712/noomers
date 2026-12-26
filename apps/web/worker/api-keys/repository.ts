@@ -33,6 +33,25 @@ export async function hashApiKey(key: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Verified, unsuspended user predicate — shared by API-key and OAuth grant lookups. */
+function activeUserCondition() {
+  return and(
+    eq(user.emailVerified, true),
+    or(isNull(user.banned), eq(user.banned, false), lte(user.banExpires, new Date())),
+  );
+}
+
+/** Whether a user exists and is verified and unsuspended. */
+export async function isActiveUser(database: D1Database, userId: string): Promise<boolean> {
+  const db = drizzle(database);
+  const row = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(and(eq(user.id, userId), activeUserCondition()))
+    .get();
+  return row !== undefined;
+}
+
 export class ApiKeysRepository {
   private db;
 
@@ -92,14 +111,7 @@ export class ApiKeysRepository {
         .select({ id: apiKeys.id, scope: apiKeys.scope, ownerId: apiKeys.createdBy })
         .from(apiKeys)
         .innerJoin(user, eq(apiKeys.createdBy, user.id))
-        .where(
-          and(
-            eq(apiKeys.keyHash, hash),
-            isNull(apiKeys.revokedAt),
-            eq(user.emailVerified, true),
-            or(isNull(user.banned), eq(user.banned, false), lte(user.banExpires, new Date())),
-          ),
-        )
+        .where(and(eq(apiKeys.keyHash, hash), isNull(apiKeys.revokedAt), activeUserCondition()))
         .get()) ?? null
     );
   }

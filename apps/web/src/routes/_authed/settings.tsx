@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useState, type FormEvent, useRef } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode, useRef } from "react";
 import {
   Badge,
   Banner,
   Button,
+  ClipboardText,
   Dialog,
   Input,
   InputArea,
@@ -24,7 +25,12 @@ import { PasswordInput } from "../../components/password-input";
 import { SensitiveInput } from "@cloudflare/kumo";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FormError } from "../../components/form-error";
-import { dashboardApi, DashboardApiError, type ApiKey } from "../../lib/dashboard-api";
+import {
+  dashboardApi,
+  DashboardApiError,
+  type ApiKey,
+  type ConnectedApp,
+} from "../../lib/dashboard-api";
 import { usePublicConfig } from "../../lib/public-config";
 import { refreshSites, useSites as useSharedSites, type SiteInfo } from "../../lib/use-sites";
 import { normalizeCollectionFilters } from "../../lib/collection-filters";
@@ -81,7 +87,7 @@ function Settings() {
       <Tabs
         variant="underline"
         tabs={sections.filter((item) => item.value !== "keys" || dashboard.apiKeysEnabled)}
-        selectedValue={section}
+        value={section}
         onValueChange={(value) =>
           void navigate({
             search: { section: value === "sites" || value === "keys" ? value : undefined },
@@ -91,7 +97,10 @@ function Settings() {
       {section === "sites" ? (
         <SitesSettings />
       ) : section === "keys" ? (
-        <ApiKeysSection />
+        <>
+          <ApiKeysSection />
+          <ConnectedAppsSection />
+        </>
       ) : (
         <AccountSettings />
       )}
@@ -626,6 +635,31 @@ function SitesSettings() {
 /** Long unbroken key names would overflow labels, dialog titles and toasts. */
 const shortName = (name: string) => (name.length > 24 ? `${name.slice(0, 23)}…` : name);
 
+function AccessRow({
+  name,
+  badge,
+  details,
+  action,
+}: {
+  name: string;
+  badge: ReactNode;
+  details: ReactNode;
+  action: ReactNode;
+}) {
+  return (
+    <li className="flex min-w-0 items-center justify-between gap-3 border-b border-kumo-line pb-4 last:border-0 last:pb-0">
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <Text truncate>{name}</Text>
+          <div className="shrink-0">{badge}</div>
+        </div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1">{details}</div>
+      </div>
+      <div className="shrink-0">{action}</div>
+    </li>
+  );
+}
+
 function ApiKeysSection() {
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -693,7 +727,7 @@ function ApiKeysSection() {
   return (
     <SettingsSection
       title="API keys"
-      description="Read-only keys can query your analytics. Full-access keys can also manage sites, goals and custom properties."
+      description="Read-only keys can read your analytics, sites and goals. Full-access keys can also change them."
     >
       {reveal && (
         <>
@@ -754,39 +788,47 @@ function ApiKeysSection() {
           ) : (
             <ul className="flex flex-col gap-4">
               {keys.map((key) => (
-                <li
+                <AccessRow
                   key={key.id}
-                  className="flex min-w-0 flex-wrap items-end gap-3 border-b border-kumo-line pb-4 last:border-0 last:pb-0"
-                >
-                  <Text truncate>{key.name}</Text>
-                  <Badge variant={key.scope === "sites" ? "primary" : "secondary"}>
-                    {key.scope === "sites" ? "Full access" : "Read-only"}
-                  </Badge>
-                  <code className="text-sm text-kumo-subtle">{key.prefix}…</code>
-                  <Text variant="secondary" size="sm">
-                    Created {new Date(key.created_at).toLocaleDateString()}
-                  </Text>
-                  <Text variant="secondary" size="sm">
-                    Last used{" "}
-                    {key.last_used_at ? new Date(key.last_used_at).toLocaleDateString() : "Never"}
-                  </Text>
-                  {key.revoked_at ? (
-                    <Badge variant="neutral">Revoked</Badge>
-                  ) : (
-                    <ConfirmDialog
-                      title={`Revoke ${shortName(key.name)}?`}
-                      description="Integrations using this key stop working immediately. This can't be undone."
-                      confirmLabel="Revoke key"
-                      variant="destructive"
-                      onConfirm={() => revoke(key)}
-                      trigger={
-                        <Button variant="secondary-destructive" size="sm">
-                          Revoke
-                        </Button>
-                      }
-                    />
-                  )}
-                </li>
+                  name={key.name}
+                  badge={
+                    <Badge variant={key.scope === "sites" ? "primary" : "secondary"}>
+                      {key.scope === "sites" ? "Full access" : "Read-only"}
+                    </Badge>
+                  }
+                  details={
+                    <>
+                      <code className="text-sm text-kumo-subtle">{key.prefix}…</code>
+                      <Text variant="secondary" size="sm">
+                        Created {new Date(key.created_at).toLocaleDateString()}
+                      </Text>
+                      <Text variant="secondary" size="sm">
+                        Last used{" "}
+                        {key.last_used_at
+                          ? new Date(key.last_used_at).toLocaleDateString()
+                          : "Never"}
+                      </Text>
+                    </>
+                  }
+                  action={
+                    key.revoked_at ? (
+                      <Badge variant="neutral">Revoked</Badge>
+                    ) : (
+                      <ConfirmDialog
+                        title={`Revoke ${shortName(key.name)}?`}
+                        description="Integrations using this key stop working immediately. This can't be undone."
+                        confirmLabel="Revoke key"
+                        variant="destructive"
+                        onConfirm={() => revoke(key)}
+                        trigger={
+                          <Button variant="secondary-destructive" size="sm">
+                            Revoke
+                          </Button>
+                        }
+                      />
+                    )
+                  }
+                />
               ))}
             </ul>
           )}
@@ -810,6 +852,137 @@ function ApiKeysSection() {
                 <Plus size={16} /> Create key
               </Button>
             </form>
+          )}
+        </>
+      )}
+    </SettingsSection>
+  );
+}
+
+function ConnectedAppsSection() {
+  const [apps, setApps] = useState<ConnectedApp[] | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await dashboardApi.connectedApps();
+        if (!cancelled) setApps(r.connected_apps);
+      } catch (e) {
+        if (cancelled) return;
+        if (e instanceof DashboardApiError && e.status === 404) setUnavailable(true);
+        else if (e instanceof DashboardApiError && e.status === 403) setForbidden(true);
+        else setError("Couldn't load connected apps.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [nonce]);
+
+  const revoke = async (app: ConnectedApp) => {
+    try {
+      await dashboardApi.revokeConnectedApp(app.id);
+      // Not refetched: KV can still list a grant right after it is revoked.
+      setApps((current) => current?.filter((a) => a.id !== app.id) ?? null);
+      toast.success("Connected app revoked", shortName(app.client_name));
+    } catch (err) {
+      toast.error(
+        "Couldn't revoke the connected app",
+        err instanceof Error ? err.message : undefined,
+      );
+      return false;
+    }
+  };
+
+  // No OAuth support bound — hide the section entirely.
+  if (unavailable) return null;
+
+  return (
+    <SettingsSection
+      title="Connected apps"
+      description="AI assistants you've allowed to use your account. Revoking access can take a minute or two to apply everywhere."
+    >
+      {forbidden ? (
+        <Text variant="secondary" size="sm">
+          This account can't manage connected apps.
+        </Text>
+      ) : error ? (
+        <Banner
+          variant="error"
+          title={error}
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setError(null);
+                setNonce((n) => n + 1);
+              }}
+            >
+              Retry
+            </Button>
+          }
+        />
+      ) : apps === null ? (
+        <Loader size="sm" aria-label="Loading connected apps" />
+      ) : (
+        <>
+          <Text variant="secondary" size="sm">
+            To connect an assistant, paste this address into its connector settings.
+          </Text>
+          <ClipboardText
+            size="base"
+            text={`${location.origin}/mcp`}
+            labels={{ copyAction: "Copy MCP address" }}
+          />
+          {apps.length === 0 ? (
+            <Text variant="secondary" size="sm">
+              No connected apps yet.
+            </Text>
+          ) : (
+            <ul className="flex flex-col gap-4">
+              {apps.map((app) => (
+                <AccessRow
+                  key={app.id}
+                  name={app.client_name}
+                  badge={
+                    <Badge variant={app.access === "write" ? "primary" : "secondary"}>
+                      {app.access === "write" ? "Read and create" : "Read-only"}
+                    </Badge>
+                  }
+                  details={
+                    <>
+                      {app.client_domain && (
+                        <Text variant="secondary" size="sm">
+                          {app.client_domain}
+                        </Text>
+                      )}
+                      <Text variant="secondary" size="sm">
+                        Connected {new Date(app.created_at).toLocaleDateString()}
+                      </Text>
+                    </>
+                  }
+                  action={
+                    <ConfirmDialog
+                      title={`Revoke ${shortName(app.client_name)}?`}
+                      description="This app loses access to your account within a minute or two. To use it again, connect it again."
+                      confirmLabel="Revoke access"
+                      variant="destructive"
+                      onConfirm={() => revoke(app)}
+                      trigger={
+                        <Button variant="secondary-destructive" size="sm">
+                          Revoke
+                        </Button>
+                      }
+                    />
+                  }
+                />
+              ))}
+            </ul>
           )}
         </>
       )}

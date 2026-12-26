@@ -12,6 +12,8 @@ interface Env {
   EVENT_STREAM?: import("cloudflare:pipelines").Pipeline;
   /** Static assets (SPA + tracker.js). */
   ASSETS: Fetcher;
+  /** KV for MCP OAuth grants, tokens and consent handles. Absent ⇒ /mcp is API-key only. */
+  OAUTH_KV?: KVNamespace;
   /** Cloudflare Email send_email binding — prod/local .eml simulator. */
   EMAIL?: SendEmail;
   /** Test seam: when bound, outbound mail is POSTed here as JSON instead of
