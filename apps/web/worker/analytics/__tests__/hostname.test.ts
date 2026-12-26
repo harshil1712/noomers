@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 import { isAllowedEventHost, shouldDropForeignHost } from "../hostname";
 
 const REQ = "https://app.noomers.com/collect";

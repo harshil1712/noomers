@@ -1,5 +1,5 @@
 // vitest.config.ts
-import { defineConfig, coverageConfigDefaults } from "vitest/config";
+import { defineConfig, coverageConfigDefaults } from "vite-plus";
 import tsconfigPaths from "vite-tsconfig-paths";
 
 export default defineConfig({

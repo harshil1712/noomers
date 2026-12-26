@@ -1,4 +1,4 @@
-import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { trackEvent, trackPageview } from "../track";
 import * as requestModule from "../request";
 import * as engagementModule from "../engagement";

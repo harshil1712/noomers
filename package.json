@@ -18,7 +18,6 @@
     "@alchemy.run/frontend-frameworks": "2.0.0-beta.83",
     "@effect/platform-node": "4.0.6",
     "@effect/platform-node-shared": "4.0.6",
-    "@oxlint/plugins": "^1.89.0",
     "@types/node": "24.19.2",
     "alchemy": "2.0.0-beta.83",
     "effect": "4.0.6",
@@ -31,7 +30,7 @@
       "drizzle-orm": "0.45.4",
       "drizzle-kit": "1.0.0-rc.4"
     },
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001"
   },
   "packageManager": "pnpm@11.28.6"
 }

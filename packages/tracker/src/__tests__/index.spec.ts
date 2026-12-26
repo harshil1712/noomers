@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterEach, vi } from "vitest";
+import { describe, test, expect, beforeAll, afterEach, vi } from "vite-plus/test";
 
 import * as noomers from "../index";
 import * as requestModule from "../lib/request";

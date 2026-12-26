@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 
 // The loader (src/tracker.ts) is a side-effect module: it reads the script
 // tag, initialises the client and exposes window.noomers on import. Each test

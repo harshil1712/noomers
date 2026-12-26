@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "vite-plus/test";
 import { buildCollectRequestParams } from "../request";
 import type { UtmParams } from "../types";
 
