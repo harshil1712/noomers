@@ -25,6 +25,7 @@ import { themeColor, useIsDark } from "../../lib/use-is-dark";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
 import { AddSiteDialog } from "../../components/dashboard/add-site-dialog";
 import { TrackerSnippetBlock } from "../../components/dashboard/tracker-snippet-block";
+import { CodeBlock } from "../../components/code-block";
 import { FunnelTab } from "../../components/dashboard/funnel-tab";
 import { AddGoalDialog } from "../../components/dashboard/add-goal-dialog";
 import { EventProperties } from "../../components/dashboard/event-properties";
@@ -353,19 +354,25 @@ function Dashboard() {
                     <TrackerSnippetBlock siteId={currentSite.snippetSiteId ?? currentSite.domain} />
                   </div>
                   <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
-                    To count clicks on a button or link, add this attribute to it:
+                    To count clicks, add data-noomers-event to a button or link:
                   </Text>
-                  <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
-                    {'data-noomers-event="cta_click"'}
-                  </pre>
+                  <div className="mt-2">
+                    <CodeBlock
+                      code={'<button data-noomers-event="cta_click">Get started</button>'}
+                      lang="html"
+                    />
+                  </div>
                   <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
                     To record a signup or purchase, call this from your site once it succeeds:
                   </Text>
-                  <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-kumo-tint p-3 font-mono text-xs leading-relaxed">
-                    {
-                      'window.noomers?.track("signup")\nwindow.noomers?.track("purchase", { revenue: { amount: "19.99", currency: "USD" } })'
-                    }
-                  </pre>
+                  <div className="mt-2">
+                    <CodeBlock
+                      code={
+                        'window.noomers?.track("signup")\nwindow.noomers?.track("purchase", {\n  revenue: { amount: "19.99", currency: "USD" },\n})'
+                      }
+                      lang="js"
+                    />
+                  </div>
                   <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
                     Visits from localhost aren&apos;t counted. If nothing shows up in Realtime, add
                     data-debug to the script tag and check your browser console.

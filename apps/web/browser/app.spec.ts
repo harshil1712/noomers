@@ -301,7 +301,9 @@ test("adding the first site leads to its tracking snippet", async ({ page }) => 
   await expect(dialog).toContainText(domain);
 });
 
-test("the tracking dialog renders the tracker-mode snippet id", async ({ page }) => {
+const snippetSiteId = "9f4c8a2e-1b7d-4e6f-9a3c-5d2e8f0b1c47";
+
+async function serveSiteWithSnippet(page: Page) {
   await serveApp(page, true);
   await page.route(
     (url) => url.pathname === "/api/dashboard/sites",
@@ -309,22 +311,36 @@ test("the tracking dialog renders the tracker-mode snippet id", async ({ page })
       route.fulfill({
         json: {
           sites: [domain],
-          details: [
-            {
-              domain,
-              timezone: "UTC",
-              snippetSiteId: "9f4c8a2e-1b7d-4e6f-9a3c-5d2e8f0b1c47",
-            },
-          ],
+          details: [{ domain, timezone: "UTC", snippetSiteId }],
         },
       }),
   );
   await page.goto(`/dashboard?site=${domain}`);
   await page.getByRole("button", { name: "Tracking code" }).click();
-  await expect(page.getByRole("dialog")).toContainText(
-    'data-site-id="9f4c8a2e-1b7d-4e6f-9a3c-5d2e8f0b1c47"',
+}
+
+test("the tracking dialog renders the tracker-mode snippet id", async ({ page }) => {
+  await serveSiteWithSnippet(page);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(`data-site-id="${snippetSiteId}"`);
+  await expect(dialog).toContainText('data-noomers-event="cta_click"');
+  await expect(dialog.locator(".shiki")).toHaveCount(3);
+});
+
+test("the tracking dialog copies an install prompt with the site id and address", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await serveSiteWithSnippet(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Copy prompt for coding agent" }).click();
+  await expect(page.getByText("Prompt copied")).toBeVisible();
+  const origin = await page.evaluate(() => location.origin);
+  const prompt = await page.evaluate(() => navigator.clipboard.readText());
+  expect(prompt).toContain(
+    `<script defer src="${origin}/tracker.js" data-site-id="${snippetSiteId}"></script>`,
   );
-  await expect(page.getByRole("dialog")).toContainText('data-noomers-event="cta_click"');
+  expect(prompt).toContain(`allow ${origin} in script-src and connect-src`);
 });
 
 test("a failed sites list shows the error and hides the tracking code", async ({ page }) => {
