@@ -4,7 +4,7 @@ import { z } from "zod";
 import { readJsonBody } from "../lib/json-body";
 import { requireAPIKey } from "../api/auth";
 import * as operations from "../api/operations";
-import { OperationError, type OperationContext } from "../api/operations";
+import { clientError, type OperationContext } from "../api/operations";
 import { SitesRepository, siteResponse, type SiteIdentityMode } from "../sites/repository";
 import { SINGLE_ORGANIZATION } from "../sites/team";
 import { deleteSite } from "../sites/service";
@@ -67,13 +67,6 @@ function operationContext(c: C, ownerId: string): OperationContext {
   };
 }
 
-function operationErrorResponse(error: Error) {
-  if (error instanceof OperationError) {
-    return Response.json({ error: error.message }, { status: error.status });
-  }
-  throw error;
-}
-
 // ---------------------------------------------------------------------------
 // /api/v1/sites
 // ---------------------------------------------------------------------------
@@ -81,43 +74,31 @@ function operationErrorResponse(error: Error) {
 export async function listSites(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
-  try {
-    const url = new URL(c.req.url);
-    return Response.json(
-      await operations.listSites(operationContext(c, auth.ownerId), {
-        team_id: url.searchParams.get("team_id"),
-        after: url.searchParams.get("after"),
-        before: url.searchParams.get("before"),
-        limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
-      }),
-    );
-  } catch (error) {
-    return operationErrorResponse(error as Error);
-  }
+  const url = new URL(c.req.url);
+  return Response.json(
+    await operations.listSites(operationContext(c, auth.ownerId), {
+      team_id: url.searchParams.get("team_id"),
+      after: url.searchParams.get("after"),
+      before: url.searchParams.get("before"),
+      limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
+    }),
+  );
 }
 
 export async function createSite(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "sites");
   if (auth instanceof Response) return auth;
-  try {
-    const input = await readJsonBody(c.req.raw, createSiteBody);
-    if (input instanceof Response) return input;
-    return Response.json(await operations.createSite(operationContext(c, auth.ownerId), input));
-  } catch (error) {
-    return operationErrorResponse(error as Error);
-  }
+  const input = await readJsonBody(c.req.raw, createSiteBody);
+  if (input instanceof Response) return input;
+  return Response.json(await operations.createSite(operationContext(c, auth.ownerId), input));
 }
 
 export async function getSite(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
-  try {
-    return Response.json(
-      await operations.getSite(operationContext(c, auth.ownerId), c.req.param("site_id") || ""),
-    );
-  } catch (error) {
-    return operationErrorResponse(error as Error);
-  }
+  return Response.json(
+    await operations.getSite(operationContext(c, auth.ownerId), c.req.param("site_id") || ""),
+  );
 }
 
 export async function mutateSite(c: C) {
@@ -143,22 +124,18 @@ export async function mutateSite(c: C) {
   if (request.method !== "PUT") {
     return methodNotAllowed();
   }
-  try {
-    const input = await readJsonBody(request, siteBody);
-    if (input instanceof Response) return input;
-    const site = await new SitesRepository(c.env.DB).update(
-      c.req.param("site_id") || "",
-      auth.ownerId,
-      {
-        domain: input.domain,
-        timezone: input.timezone,
-        trackerScriptConfiguration: input.tracker_script_configuration,
-      },
-    );
-    return site ? Response.json(siteResponse(site)) : notFound();
-  } catch (error) {
-    return badRequest(error instanceof Error ? error.message : "Invalid request");
-  }
+  const input = await readJsonBody(request, siteBody);
+  if (input instanceof Response) return input;
+  const site = await new SitesRepository(c.env.DB).update(
+    c.req.param("site_id") || "",
+    auth.ownerId,
+    {
+      domain: input.domain,
+      timezone: input.timezone,
+      trackerScriptConfiguration: input.tracker_script_configuration,
+    },
+  );
+  return site ? Response.json(siteResponse(site)) : notFound();
 }
 
 // ---------------------------------------------------------------------------
@@ -168,31 +145,23 @@ export async function mutateSite(c: C) {
 export async function listGoals(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
-  try {
-    const url = new URL(c.req.url);
-    return Response.json(
-      await operations.listGoals(operationContext(c, auth.ownerId), {
-        site_id: url.searchParams.get("site_id") || "",
-        after: url.searchParams.get("after"),
-        before: url.searchParams.get("before"),
-        limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
-      }),
-    );
-  } catch (error) {
-    return operationErrorResponse(error as Error);
-  }
+  const url = new URL(c.req.url);
+  return Response.json(
+    await operations.listGoals(operationContext(c, auth.ownerId), {
+      site_id: url.searchParams.get("site_id") || "",
+      after: url.searchParams.get("after"),
+      before: url.searchParams.get("before"),
+      limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
+    }),
+  );
 }
 
 export async function createGoal(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "sites");
   if (auth instanceof Response) return auth;
-  try {
-    const input = await readJsonBody(c.req.raw, createGoalBody);
-    if (input instanceof Response) return input;
-    return Response.json(await operations.createGoal(operationContext(c, auth.ownerId), input));
-  } catch (error) {
-    return operationErrorResponse(error as Error);
-  }
+  const input = await readJsonBody(c.req.raw, createGoalBody);
+  if (input instanceof Response) return input;
+  return Response.json(await operations.createGoal(operationContext(c, auth.ownerId), input));
 }
 
 export async function deleteGoal(c: C) {
@@ -290,16 +259,12 @@ export async function deleteCustomProp(c: C) {
 export async function listSavedFunnels(c: C) {
   const auth = await requireAPIKey(c.req.raw, c.env, "stats");
   if (auth instanceof Response) return auth;
-  try {
-    return Response.json(
-      await operations.listSavedFunnels(
-        operationContext(c, auth.ownerId),
-        new URL(c.req.url).searchParams.get("site_id") || "",
-      ),
-    );
-  } catch (error) {
-    return operationErrorResponse(error as Error);
-  }
+  return Response.json(
+    await operations.listSavedFunnels(
+      operationContext(c, auth.ownerId),
+      new URL(c.req.url).searchParams.get("site_id") || "",
+    ),
+  );
 }
 
 export async function listTeams(c: C) {
@@ -338,6 +303,12 @@ export async function deferredGuest(c: C) {
 // collection actions reject non-matching methods with 405 before auth, the
 // same as the React Router action guards did.
 // ---------------------------------------------------------------------------
+
+sites.onError((error) => {
+  const known = clientError(error);
+  if (known) return Response.json({ error: known.message }, { status: known.status });
+  throw error;
+});
 
 sites.get("/api/v1/sites", listSites);
 sites.post("/api/v1/sites", createSite);

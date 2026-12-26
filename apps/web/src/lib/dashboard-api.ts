@@ -218,21 +218,11 @@ export const dashboardApi = {
     post<ApiKey & { key: string }>(`${DASH}/api-keys`, { name, scope }),
   revokeApiKey: (id: string) =>
     request<{ revoked: boolean }>(`${DASH}/api-keys/${encodeURIComponent(id)}`, "DELETE"),
-  oauthRequest: async (rawRequest: string) => {
-    // The consent page needs the server's exact AuthorizationError/CimdFetchError
-    // message — surface `{ error }` like `request()` does, unlike `get()`.
-    const res = await fetch(
+  oauthRequest: (rawRequest: string) =>
+    request<OAuthConsentRequest & { redirect_to?: string }>(
       `${DASH}/oauth/request?${new URLSearchParams({ request: rawRequest })}`,
-    );
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new DashboardApiError(
-        data.error || `/api/dashboard/oauth/request failed: ${res.status}`,
-        res.status,
-      );
-    }
-    return res.json() as Promise<OAuthConsentRequest & { redirect_to?: string }>;
-  },
+      "GET",
+    ),
   oauthDecision: (body: { handle: string; decision: "approve" | "deny"; write: boolean }) =>
     post<{ redirect_to: string }>(`${DASH}/oauth/decision`, body),
   connectedApps: () => get<{ connected_apps: ConnectedApp[] }>(`${DASH}/connected-apps`, {}),

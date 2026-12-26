@@ -132,6 +132,25 @@ describe("Plausible Sites API", () => {
     expect(body.error).not.toContain("d1 exploded");
   });
 
+  test("a database failure on site update is a 500 without internals", async () => {
+    const response = await createApp().request(
+      "https://analytics.example/api/v1/sites/example.com",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ timezone: "Etc/UTC" }),
+      },
+      { ...env, DB: failingDb(env.DB, "UPDATE sites") },
+    );
+    expect(response.status).toBe(500);
+    const body = await response.json<{ error: string }>();
+    expect(body.error).toBe("Something went wrong. Please try again.");
+    expect(body.error).not.toContain("d1 exploded");
+  });
+
   test("gets, updates, and deletes a site", async () => {
     const getResponse = await request("/api/v1/sites/example.com");
     expect(((await getResponse.json()) as { domain: string }).domain).toBe("example.com");

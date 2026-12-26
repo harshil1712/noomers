@@ -1,8 +1,8 @@
 import { requireAPIKey } from "../api/auth";
 import {
+  clientError,
   listEventProps,
   getRealtime,
-  OperationError,
   runFunnel,
   runStatsQuery,
   type OperationContext,
@@ -36,9 +36,8 @@ function context(request: Request, env: Env, ownerId: string, analytics?: () => 
 }
 
 function errorResponse(error: Error, logMessage: string) {
-  if (error instanceof OperationError) {
-    return Response.json({ error: error.message }, { status: error.status });
-  }
+  const known = clientError(error);
+  if (known) return Response.json({ error: known.message }, { status: known.status });
   if (error instanceof SyntaxError) {
     return Response.json({ error: error.message || "Invalid JSON body" }, { status: 400 });
   }

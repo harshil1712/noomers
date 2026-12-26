@@ -18,7 +18,6 @@ import {
   parseDateRange,
   parseStatsFilters,
   PROP_KEY_RE,
-  StatsAPIError,
   toR2Filters,
 } from "../analytics/stats-api";
 import type { R2SQLAPI } from "../analytics/r2-sql";
@@ -41,6 +40,17 @@ export class OperationError extends Error {
   }
 }
 
+/** The client-safe status and message for an expected failure; null when it must not be exposed. */
+export function clientError(
+  error: Error,
+): { status: 400 | 404 | 409 | 503; message: string } | null {
+  if (error instanceof OperationError) return { status: error.status, message: error.message };
+  if (error instanceof InvalidInputError) return { status: 400, message: error.message };
+  if (error instanceof BasinNotConfiguredError)
+    return { status: 503, message: "Basin SQL is not configured" };
+  return null;
+}
+
 function snippet(ctx: OperationContext, site: Site): string {
   return trackerSnippet(
     ctx.siteIdentityMode === "tracker_id" ? site.trackerId : site.domain,
@@ -48,19 +58,9 @@ function snippet(ctx: OperationContext, site: Site): string {
   );
 }
 
-function analyticsOrUndefined(ctx: OperationContext): R2SQLAPI | undefined {
-  try {
-    return ctx.analytics?.();
-  } catch (error) {
-    if (error instanceof BasinNotConfiguredError) return undefined;
-    throw error;
-  }
-}
-
 function resolveAnalytics(ctx: OperationContext): R2SQLAPI {
-  const sessions = analyticsOrUndefined(ctx);
-  if (!sessions) throw new OperationError(503, "Basin SQL is not configured");
-  return sessions;
+  if (!ctx.analytics) throw new BasinNotConfiguredError();
+  return ctx.analytics();
 }
 
 async function requireSite(ctx: OperationContext, siteId: string): Promise<Site> {
@@ -78,28 +78,21 @@ export async function listSites(
     limit?: number;
   } = {},
 ) {
-  try {
-    validateTeamId(input.team_id ?? null);
-    const result = await new SitesRepository(ctx.env.DB).list({
-      ownerId: ctx.ownerId,
-      after: input.after || undefined,
-      before: input.before || undefined,
-      limit: input.limit,
-    });
-    return {
-      sites: result.sites.map(({ domain, timezone }) => ({ domain, timezone })),
-      meta: {
-        after: result.after,
-        before: result.before,
-        limit: result.limit,
-      },
-    };
-  } catch (error) {
-    if (error instanceof InvalidInputError) {
-      throw new OperationError(400, error.message);
-    }
-    throw error;
-  }
+  validateTeamId(input.team_id ?? null);
+  const result = await new SitesRepository(ctx.env.DB).list({
+    ownerId: ctx.ownerId,
+    after: input.after || undefined,
+    before: input.before || undefined,
+    limit: input.limit,
+  });
+  return {
+    sites: result.sites.map(({ domain, timezone }) => ({ domain, timezone })),
+    meta: {
+      after: result.after,
+      before: result.before,
+      limit: result.limit,
+    },
+  };
 }
 
 export async function createSite(
@@ -111,21 +104,14 @@ export async function createSite(
     tracker_script_configuration?: Partial<TrackerScriptConfiguration>;
   },
 ) {
-  try {
-    validateTeamId(input.team_id);
-    const site = await new SitesRepository(ctx.env.DB, ctx.siteIdentityMode ?? "domain").create({
-      domain: input.domain || "",
-      ownerId: ctx.ownerId,
-      timezone: input.timezone,
-      trackerScriptConfiguration: input.tracker_script_configuration,
-    });
-    return { ...siteResponse(site), tracker_snippet: snippet(ctx, site) };
-  } catch (error) {
-    if (error instanceof InvalidInputError) {
-      throw new OperationError(400, error.message);
-    }
-    throw error;
-  }
+  validateTeamId(input.team_id);
+  const site = await new SitesRepository(ctx.env.DB, ctx.siteIdentityMode ?? "domain").create({
+    domain: input.domain || "",
+    ownerId: ctx.ownerId,
+    timezone: input.timezone,
+    trackerScriptConfiguration: input.tracker_script_configuration,
+  });
+  return { ...siteResponse(site), tracker_snippet: snippet(ctx, site) };
 }
 
 export async function getSite(ctx: OperationContext, siteId: string) {
@@ -240,23 +226,14 @@ export async function createGoal(
     }
     return { domain: canonicalSiteId, ...goalResponse(existing) };
   }
-  let goal;
-  try {
-    goal = await repository.create({
-      siteId: canonicalSiteId,
-      type,
-      value,
-      name:
-        input.display_name?.trim() || (type === "event" ? value.trim() : `Visit ${value.trim()}`),
-      customProps,
-      currency: requestedCurrency,
-    });
-  } catch (error) {
-    if (error instanceof InvalidInputError) {
-      throw new OperationError(400, error.message);
-    }
-    throw error;
-  }
+  const goal = await repository.create({
+    siteId: canonicalSiteId,
+    type,
+    value,
+    name: input.display_name?.trim() || (type === "event" ? value.trim() : `Visit ${value.trim()}`),
+    customProps,
+    currency: requestedCurrency,
+  });
   if (!goal) throw new OperationError(404, "Site not found");
   return { domain: canonicalSiteId, ...goalResponse(goal) };
 }
@@ -288,25 +265,15 @@ async function requireSiteFromBody(
 
 export async function runStatsQuery(ctx: OperationContext, input: StatsQueryInput) {
   const site = await requireSiteFromBody(ctx, input);
-  const sessions = analyticsOrUndefined(ctx);
+  const sessions = resolveAnalytics(ctx);
   const goals = await new GoalsRepository(ctx.env.DB, ctx.ownerId).list(site.domain);
-  try {
-    return await executeStatsQuery(
-      sessions,
-      { ...input, site_id: site.domain },
-      site.timezone,
-      goals,
-      site.siteKey,
-    );
-  } catch (error) {
-    if (error instanceof StatsAPIError) {
-      if (sessions === undefined && error.message === "Basin SQL is not configured") {
-        throw new OperationError(503, error.message);
-      }
-      throw new OperationError(400, error.message);
-    }
-    throw error;
-  }
+  return await executeStatsQuery(
+    sessions,
+    { ...input, site_id: site.domain },
+    site.timezone,
+    goals,
+    site.siteKey,
+  );
 }
 
 const FUNNEL_KEYS = ["site_id", "steps", "date_range", "filters"] as const;
@@ -334,15 +301,8 @@ export async function runFunnel(ctx: OperationContext, input: FunnelInput) {
     throw new OperationError(400, "steps must be 2 to 8 different pages or events");
   }
   const steps = parsed.data;
-  let range;
-  let filters;
-  try {
-    range = parseDateRange(input.date_range, site.timezone);
-    filters = toR2Filters(parseStatsFilters(input.filters ?? [], { allowGoal: false }));
-  } catch (error) {
-    if (error instanceof StatsAPIError) throw new OperationError(400, error.message);
-    throw error;
-  }
+  const range = parseDateRange(input.date_range, site.timezone);
+  const filters = toR2Filters(parseStatsFilters(input.filters ?? [], { allowGoal: false }));
   const sessions = resolveAnalytics(ctx);
   const results = await sessions.getFunnel(
     site.siteKey,
@@ -368,13 +328,7 @@ export async function listEventProps(
   const site = await requireSite(ctx, input.site_id || "");
   const eventName = (input.event_name ?? "").trim();
   if (!eventName) throw new OperationError(400, "event_name is required");
-  let range;
-  try {
-    range = parseDateRange(input.date_range || "7d", site.timezone);
-  } catch (error) {
-    if (error instanceof StatsAPIError) throw new OperationError(400, error.message);
-    throw error;
-  }
+  const range = parseDateRange(input.date_range || "7d", site.timezone);
   const sessions = resolveAnalytics(ctx);
   const keys = await sessions.getEventPropertyKeys(site.siteKey, range.start, range.end, {
     name: eventName,

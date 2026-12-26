@@ -10,7 +10,7 @@ import type { ApiKeyScope } from "../api-keys/repository";
 import { createResourceServer, OAUTH_SCOPE_READ, OAUTH_SCOPE_WRITE } from "../oauth";
 import * as operations from "../api/operations";
 import {
-  OperationError,
+  clientError,
   type FunnelInput,
   type OperationContext,
   type StatsQueryInput,
@@ -68,8 +68,9 @@ async function runTool<T>(name: string, fn: () => Promise<T>) {
     const data = await fn();
     return { content: [{ type: "text" as const, text: JSON.stringify(data) }] };
   } catch (error) {
-    if (error instanceof OperationError) {
-      return { isError: true as const, content: [{ type: "text" as const, text: error.message }] };
+    const known = error instanceof Error ? clientError(error) : null;
+    if (known) {
+      return { isError: true as const, content: [{ type: "text" as const, text: known.message }] };
     }
     console.error(
       `MCP tool ${name} failed`,

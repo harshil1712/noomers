@@ -11,6 +11,7 @@ import type {
   SessionTimeBucket,
 } from "./r2-sql";
 import type { SearchFilters } from "../lib/types";
+import { InvalidInputError } from "../lib/context";
 import type { Goal } from "../goals/repository";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
@@ -134,7 +135,7 @@ interface BasicMetrics {
   events: number;
 }
 
-export class StatsAPIError extends Error {}
+export class StatsAPIError extends InvalidInputError {}
 
 const ROOT_KEYS = [
   "site_id",
