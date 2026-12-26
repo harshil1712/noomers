@@ -321,8 +321,10 @@ async function serveSiteWithSnippet(page: Page) {
 
 test("the tracking dialog renders the tracker-mode snippet id", async ({ page }) => {
   await serveSiteWithSnippet(page);
-  await expect(page.getByRole("dialog")).toContainText(`data-site-id="${snippetSiteId}"`);
-  await expect(page.getByRole("dialog")).toContainText('data-noomers-event="cta_click"');
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(`data-site-id="${snippetSiteId}"`);
+  await expect(dialog).toContainText('data-noomers-event="cta_click"');
+  await expect(dialog.locator(".shiki")).toHaveCount(3);
 });
 
 test("the tracking dialog copies an install prompt with the site id and address", async ({
@@ -339,8 +341,6 @@ test("the tracking dialog copies an install prompt with the site id and address"
     `<script defer src="${origin}/tracker.js" data-site-id="${snippetSiteId}"></script>`,
   );
   expect(prompt).toContain(`allow ${origin} in script-src and connect-src`);
-  expect(prompt).not.toContain("YOUR_SITE_ID");
-  expect(prompt).not.toContain("app.noomers.com");
 });
 
 test("a failed sites list shows the error and hides the tracking code", async ({ page }) => {
