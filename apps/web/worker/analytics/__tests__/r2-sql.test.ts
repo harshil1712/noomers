@@ -1123,3 +1123,46 @@ describe("Basin SQL tenant-filter invariants", () => {
     }
   });
 });
+
+describe("scan metrics logging", () => {
+  test("logs scan metrics on uncached queries without leaking query, site, or rows", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              rows: [{ pathname: "/secret-row-path" }],
+              metrics: { bytes_scanned: 123456, files_scanned: 4, r2_requests_count: 7 },
+            },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(successResponse([{ pathname: "/no-metrics" }]));
+    const { api } = createR2SqlApi([], { fetcher });
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const query = "SELECT pathname FROM analytics.events WHERE site_id = 'secret-site-id'";
+
+    try {
+      await api.query(query);
+      expect(logSpy).toHaveBeenCalledOnce();
+      const line = String(logSpy.mock.calls[0][0]);
+      expect(JSON.parse(line)).toEqual({
+        message: "basin_sql_scan",
+        bytes_scanned: 123456,
+        files_scanned: 4,
+        r2_requests_count: 7,
+      });
+      expect(line).not.toContain(query);
+      expect(line).not.toContain("secret-site-id");
+      expect(line).not.toContain("/secret-row-path");
+
+      await api.query("SELECT 1");
+      expect(logSpy).toHaveBeenCalledOnce();
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+});

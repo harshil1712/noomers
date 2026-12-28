@@ -1,5 +1,5 @@
 /*eslint @typescript-eslint/no-explicit-any: 0 */
-import { Mock, describe, expect, test, vi, beforeEach } from "vite-plus/test";
+import { Mock, afterEach, describe, expect, test, vi, beforeEach } from "vite-plus/test";
 
 import { collectRequestHandler as handleCollectRequest } from "../collect";
 import { resetVisitorSaltCacheForTests } from "../visitor-salt";
@@ -1206,6 +1206,9 @@ describe("ordered ingest", () => {
   beforeEach(() => {
     resetVisitorSaltCacheForTests();
   });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   const ingestEnv = (send: ReturnType<typeof vi.fn>) =>
     ({
       DB: activeSitesDatabase,
@@ -1228,14 +1231,31 @@ describe("ordered ingest", () => {
     );
   });
 
-  test("EVENT_STREAM rejection returns 500 and the DO never records", async () => {
+  test("EVENT_STREAM retries a transient failure with the same event_id", async () => {
+    vi.useFakeTimers();
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValueOnce(undefined);
+    siteEventsStub.record.mockClear();
+    const pending = handleCollectRequest(generateRequestParams({}) as never, ingestEnv(send));
+    await vi.runAllTimersAsync();
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][0][0].event_id).toBe(send.mock.calls[1][0][0].event_id);
+    expect(siteEventsStub.record).toHaveBeenCalledOnce();
+  });
+
+  test("EVENT_STREAM rejection retries 3 times, returns 500, and the DO never records", async () => {
+    vi.useFakeTimers();
     const send = vi.fn().mockRejectedValue(new Error("pipeline down"));
     siteEventsStub.record.mockClear();
-    const response = await handleCollectRequest(
-      generateRequestParams({}) as never,
-      ingestEnv(send),
-    );
+    const pending = handleCollectRequest(generateRequestParams({}) as never, ingestEnv(send));
+    await vi.runAllTimersAsync();
+    const response = await pending;
     expect(response.status).toBe(500);
+    expect(send).toHaveBeenCalledTimes(3);
     expect(siteEventsStub.record).not.toHaveBeenCalled();
   });
 

@@ -37,6 +37,7 @@ accept only Workers Scripts Write. Secrets Store is for Alchemy's state store
 | ------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------- |
 | `CLOUDFLARE_API_TOKEN`                      | see the token table above                                                     | Repository secret, shared by preview and prod  |
 | `CLOUDFLARE_ACCOUNT_ID`                     | Account ID (dashboard → overview)                                             |                                                |
+| `CLOUDFLARE_MONITOR_TOKEN`                  | Account Analytics Read + Pipelines Read                                       | Optional repo secret — Uptime pipeline check   |
 | `CLOUDFLARE_ZONE_ID`                        | Zone ID for the apex domain                                                   | Prod only — Turnstile + Email                  |
 | `WORKERS_DEV_SUBDOMAIN`                     | your `*.workers.dev` subdomain                                                | Used to build preview URLs                     |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth client; redirect `https://app.<domain>/api/auth/callback/google` | Optional — empty disables Google               |
@@ -173,6 +174,9 @@ Leave `SERVER_EVENTS_TOKEN` unset on shared installations. It applies to every s
 - Optional: if a site sees collection abuse, add a Cloudflare WAF
   rate-limiting rule on `/collect` (not provisioned).
 - The `Uptime` workflow probes `/api/health/ready` every 30 minutes; a
-  failed scheduled run emails the repo owner (GitHub's default). GitHub
-  disables scheduled workflows after 60 days without repo activity —
-  re-enable it from the Actions tab if that happens.
+  failed scheduled run emails the repo owner (GitHub's default). When
+  `CLOUDFLARE_MONITOR_TOKEN` is set, it also checks Basin Pipelines
+  metrics and fails if events are dropped or ingested without being
+  written to R2. GitHub disables scheduled workflows after 60 days
+  without repo activity — re-enable it from the Actions tab if that
+  happens.

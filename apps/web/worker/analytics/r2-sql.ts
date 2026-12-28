@@ -123,12 +123,18 @@ export interface R2BreakdownOptions {
   count?: boolean;
 }
 
+type R2SQLMetrics = {
+  bytes_scanned?: number;
+  files_scanned?: number;
+  r2_requests_count?: number;
+};
+
 type R2SQLResponse<Row> = {
   success?: boolean;
   errors?: Array<{ code: number; message: string }>;
   data?: Row[];
   rows?: Row[];
-  result?: Row[] | { data?: Row[]; rows?: Row[] };
+  result?: Row[] | { data?: Row[]; rows?: Row[]; metrics?: R2SQLMetrics };
 };
 
 const FILTER_COLUMNS: Partial<Record<keyof SearchFilters, string>> = {
@@ -434,6 +440,18 @@ export class R2SQLAPI {
       throw new Error(`R2 SQL query failed: ${errors || "unknown error"}`);
     }
     const rows = getRows(payload);
+    const metrics =
+      payload.result && !Array.isArray(payload.result) ? payload.result.metrics : undefined;
+    if (metrics) {
+      console.log(
+        JSON.stringify({
+          message: "basin_sql_scan",
+          bytes_scanned: metrics.bytes_scanned,
+          files_scanned: metrics.files_scanned,
+          r2_requests_count: metrics.r2_requests_count,
+        }),
+      );
+    }
     if (cache && cacheKey) {
       const ttl =
         rangeEndMs !== undefined && Date.now() - rangeEndMs >= 60 * 60 * 1000 ? 24 * 60 * 60 : 60;

@@ -17,3 +17,55 @@ jobs:
           DOMAIN=$(grep -o 'domain: "[^"]*"' project.config.ts | head -1 | cut -d'"' -f2)
           curl -sS --fail-with-body --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 \
             "https://app.$DOMAIN/api/health/ready"
+      - name: Check pipeline delivery
+        env:
+          CLOUDFLARE_MONITOR_TOKEN: ${{ secrets.CLOUDFLARE_MONITOR_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_MONITOR_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_MONITOR_TOKEN is unset; skipping pipeline delivery check"
+            exit 0
+          fi
+
+          pipelines=$(curl -sS --fail-with-body --max-time 20 \
+            -H "Authorization: Bearer $CLOUDFLARE_MONITOR_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/pipelines?name=noomers_events_pipeline&per_page=100")
+          pipeline_id=$(jq -r 'first(.result[] | select(.name == "noomers_events_pipeline").id) // empty' <<<"$pipelines")
+          if [ -z "$pipeline_id" ]; then
+            echo "::error::Pipeline noomers_events_pipeline not found"
+            exit 1
+          fi
+
+          # Stop arrivals at 15m ago: files are written every 5m, so a recent visit may not be saved yet.
+          window_start=$(date -u -d '75 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          ingest_end=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          window_end=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+          query='query ($accountTag: String!, $pipelineId: String!, $windowStart: Time!, $ingestEnd: Time!, $windowEnd: Time!) {
+            viewer { accounts(filter: { accountTag: $accountTag }) {
+              pipelinesOperatorAdaptiveGroups(limit: 10000, filter: { pipelineId: $pipelineId, streamId_neq: "", datetime_geq: $windowStart, datetime_leq: $ingestEnd }) { sum { recordsIn } }
+              pipelinesSinkAdaptiveGroups(limit: 10000, filter: { pipelineId: $pipelineId, datetime_geq: $windowStart, datetime_leq: $windowEnd }) { sum { recordsWritten } }
+              pipelinesUserErrorsAdaptiveGroups(limit: 100, filter: { pipelineId: $pipelineId, datetime_geq: $windowStart, datetime_leq: $windowEnd }) { count }
+            } }
+          }'
+          payload=$(jq -n --arg query "$query" --arg accountTag "$CLOUDFLARE_ACCOUNT_ID" \
+            --arg pipelineId "$pipeline_id" --arg windowStart "$window_start" \
+            --arg ingestEnd "$ingest_end" --arg windowEnd "$window_end" \
+            '{query: $query, variables: {accountTag: $accountTag, pipelineId: $pipelineId, windowStart: $windowStart, ingestEnd: $ingestEnd, windowEnd: $windowEnd}}')
+
+          response=$(curl -sS --fail-with-body --max-time 20 -X POST \
+            -H "Authorization: Bearer $CLOUDFLARE_MONITOR_TOKEN" -H "Content-Type: application/json" \
+            --data "$payload" "https://api.cloudflare.com/client/v4/graphql")
+          counts=$(jq -r 'if (.errors // []) != [] then error(.errors | tostring) else .data.viewer.accounts[0] | [([.pipelinesOperatorAdaptiveGroups[].sum.recordsIn] | add // 0), ([.pipelinesSinkAdaptiveGroups[].sum.recordsWritten] | add // 0), ([.pipelinesUserErrorsAdaptiveGroups[].count] | add // 0)] | @tsv end' <<<"$response")
+          read -r records_in records_written dropped <<<"$counts"
+
+          echo "pipeline=$pipeline_id recordsIn=$records_in recordsWritten=$records_written dropped=$dropped"
+          if [ "$dropped" -gt 0 ]; then
+            echo "::error::Pipeline dropped $dropped event(s) in the last 75 minutes"
+            exit 1
+          fi
+          if [ "$records_in" -gt 0 ] && [ "$records_written" -eq 0 ]; then
+            echo "::error::Pipeline ingested $records_in record(s) (75m..15m ago) but wrote 0 to R2"
+            exit 1
+          fi
