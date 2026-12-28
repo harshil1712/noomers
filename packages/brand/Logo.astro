@@ -1,7 +1,12 @@
 ---
-interface Props { size?: number; markOnly?: boolean; class?: string }
+interface Props {
+  size?: number;
+  markOnly?: boolean;
+  class?: string;
+}
 const { class: className } = Astro.props;
 ---
+
 <span class:list={["logo", className]}>noomers</span>
 <style>
   .logo {

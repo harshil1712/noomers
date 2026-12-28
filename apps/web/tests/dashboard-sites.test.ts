@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, SELF } from "cloudflare:test";
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { migrate, seedSite, userIdForEmail, verifiedSessionCookie } from "./helpers";
 
 const BASE = "https://worker.test/api/dashboard/sites";
