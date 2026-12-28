@@ -28,7 +28,7 @@ jobs:
             exit 0
           fi
 
-          pipelines=$(curl -sS --fail-with-body --max-time 20 \
+          pipelines=$(curl -sS --fail --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 \
             -H "Authorization: Bearer $CLOUDFLARE_MONITOR_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/pipelines?name=noomers_events_pipeline&per_page=100")
           pipeline_id=$(jq -r 'first(.result[] | select(.name == "noomers_events_pipeline").id) // empty' <<<"$pipelines")
@@ -54,7 +54,7 @@ jobs:
             --arg ingestEnd "$ingest_end" --arg windowEnd "$window_end" \
             '{query: $query, variables: {accountTag: $accountTag, pipelineId: $pipelineId, windowStart: $windowStart, ingestEnd: $ingestEnd, windowEnd: $windowEnd}}')
 
-          response=$(curl -sS --fail-with-body --max-time 20 -X POST \
+          response=$(curl -sS --fail --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 -X POST \
             -H "Authorization: Bearer $CLOUDFLARE_MONITOR_TOKEN" -H "Content-Type: application/json" \
             --data "$payload" "https://api.cloudflare.com/client/v4/graphql")
           counts=$(jq -r 'if (.errors // []) != [] then error(.errors | tostring) else .data.viewer.accounts[0] | [([.pipelinesOperatorAdaptiveGroups[].sum.recordsIn] | add // 0), ([.pipelinesSinkAdaptiveGroups[].sum.recordsWritten] | add // 0), ([.pipelinesUserErrorsAdaptiveGroups[].count] | add // 0)] | @tsv end' <<<"$response")

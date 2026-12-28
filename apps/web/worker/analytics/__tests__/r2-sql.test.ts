@@ -1143,21 +1143,16 @@ describe("scan metrics logging", () => {
       .mockResolvedValueOnce(successResponse([{ pathname: "/no-metrics" }]));
     const { api } = createR2SqlApi([], { fetcher });
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    const query = "SELECT pathname FROM analytics.events WHERE site_id = 'secret-site-id'";
 
     try {
-      await api.query(query);
+      await api.query("SELECT pathname FROM analytics.events WHERE site_id = 'secret-site-id'");
       expect(logSpy).toHaveBeenCalledOnce();
-      const line = String(logSpy.mock.calls[0][0]);
-      expect(JSON.parse(line)).toEqual({
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual({
         message: "basin_sql_scan",
         bytes_scanned: 123456,
         files_scanned: 4,
         r2_requests_count: 7,
       });
-      expect(line).not.toContain(query);
-      expect(line).not.toContain("secret-site-id");
-      expect(line).not.toContain("/secret-row-path");
 
       await api.query("SELECT 1");
       expect(logSpy).toHaveBeenCalledOnce();
