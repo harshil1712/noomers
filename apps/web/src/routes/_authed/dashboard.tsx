@@ -689,19 +689,18 @@ function KpiStrip({
   return (
     <>
       {data?.awaitingFirstVisit && (
-        <div role="status">
-          <Banner
-            icon={<Info weight="fill" />}
-            title={
-              realtime.stats?.pageviews30m ? "First visit received" : "Waiting for your first visit"
-            }
-            description={
-              realtime.stats?.pageviews30m
-                ? "Your reports will fill in within about five minutes. Reload the page to see them."
-                : "Add the tracking code to your site, then open a page. Visits from localhost aren't counted."
-            }
-          />
-        </div>
+        <Banner
+          role="status"
+          icon={<Info weight="fill" />}
+          title={
+            realtime.stats?.pageviews30m ? "First visit received" : "Waiting for your first visit"
+          }
+          description={
+            realtime.stats?.pageviews30m
+              ? "Your reports will fill in within about five minutes. Reload the page to see them."
+              : "Add the tracking code to your site, then open a page. Visits from localhost aren't counted."
+          }
+        />
       )}
       <Surface className="overflow-hidden rounded-xl">
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
