@@ -54,12 +54,39 @@ export default defineConfig({
       }
     },
   },
+  // Browser build only: alchemy builds the Worker from this config too, and
+  // `inlineChunks` would fail that build.
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          preserveEntrySignatures: false,
+          output: {
+            codeSplitting: {
+              // Copies small shared chunks into the files that import them:
+              // fewer requests, and an app edit re-hashes far fewer files.
+              inlineChunks: { maxSize: 20 * 1024 },
+              // Large, pinned libraries get their own chunks so they stay
+              // cached across deploys.
+              groups: [
+                { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+                { name: "echarts", test: /node_modules[\\/](echarts|zrender)[\\/]/ },
+              ],
+            },
+          },
+        },
+      },
+    },
+  },
   plugins: [
-    lazyPlugins(() => [
-      tanstackRouter({ target: "react", autoCodeSplitting: true }),
-      react(),
-      tailwindcss(),
-    ]),
+    // App-only: tests cover the worker and plain modules, so these would just
+    // slow Vitest down and make route edits invalidate cached test runs.
+    !process.env.VITEST &&
+      lazyPlugins(() => [
+        tanstackRouter({ target: "react", autoCodeSplitting: true }),
+        react(),
+        tailwindcss(),
+      ]),
     // Test-only: cloudflareTest switches resolve conditions to workerd,
     // which makes the browser app resolve server builds. Load it only
     // under Vitest.

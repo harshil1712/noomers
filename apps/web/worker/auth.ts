@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth";
-import { captcha, oAuthProxy } from "better-auth/plugins";
+import { captcha } from "better-auth/plugins/captcha";
+import { oAuthProxy } from "better-auth/plugins/oauth-proxy";
 import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { drizzle } from "drizzle-orm/d1";

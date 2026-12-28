@@ -10,6 +10,9 @@ import "./index.css";
 // script loaded in index.html (mirrors @noomers/brand/theme behavior).
 
 const router = createRouter({ routeTree });
+// Fetch the page's code while the route guard checks the session, not after it.
+for (const route of router.getMatchedRoutes(router.latestLocation.pathname)[0])
+  void router.loadRouteChunk(route);
 
 declare module "@tanstack/react-router" {
   interface Register {
