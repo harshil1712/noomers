@@ -500,7 +500,7 @@ test("a disconnected realtime feed does not pass its last count off as live", as
         recentEvents: [],
       }),
     );
-    close = () => socket.close();
+    close = () => void socket.close();
   });
   await page.goto("/dashboard?site=example.org&tab=realtime");
   await expect(page.getByRole("heading", { name: "12", exact: true })).toBeVisible();
