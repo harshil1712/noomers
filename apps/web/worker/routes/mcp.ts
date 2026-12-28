@@ -259,7 +259,11 @@ function buildServer(ctx: OperationContext, scope: ApiKeyScope): McpServer {
     "list_event_properties",
     {
       title: "List event properties",
-      description: "List custom property names seen on a custom event. " + VISITOR_DATA_NOTE,
+      description:
+        "List custom property names seen on a custom event. " +
+        VISITOR_DATA_NOTE +
+        " " +
+        HISTORY_LAG_NOTE,
       inputSchema: z.strictObject({
         site_id: SITE_ID,
         event_name: z.string().min(1).describe("Custom event name to inspect"),

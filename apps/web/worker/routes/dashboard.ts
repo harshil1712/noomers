@@ -225,10 +225,7 @@ export async function stats(c: Ctx, request: Request) {
     ...toStatsMetrics(m),
     previous: prev && toStatsMetrics(prev),
     awaitingFirstVisit:
-      Object.keys(filters).length === 0 &&
-      m.visits === 0 &&
-      !prev?.visits &&
-      createdAt >= startDate.getTime(),
+      Object.keys(filters).length === 0 && m.visits === 0 && createdAt >= startDate.getTime(),
   });
 }
 
