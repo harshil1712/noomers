@@ -44,6 +44,18 @@ cd apps/web && TZ=EST vp test tests/dashboard.test.ts
 cd packages/tracker && vp test
 ```
 
+Fast loop after an edit (every command exits non-zero on failure):
+
+```bash
+vp check --fix               # format, lint and types
+vp run --cache -r test       # replays any package whose test inputs did not change
+vp run --last-details        # why a task missed the cache
+```
+
+- Don't pick tests with `vp test --changed`. Worker tests reach the app through `SELF`, which Vitest's import graph can't see, so it skips tests that cover your edit.
+- Don't cache `build`: a cache hit restores `packages/tracker/dist` without its `.d.ts` files.
+- Before finishing, still run the uncached commands under "Hard rules" → "Verification before done".
+
 Tracker integration tests (Playwright) stay a separate `test:integration` script — browsers required, not part of `vp test`.
 
 Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API token in env; point `BETTER_AUTH_URL` at the printed URL. Local dev has no Pipeline/Basin, so the dashboard shows realtime only and no history — end-to-end Basin testing needs a deployed dev stage (`vp run deploy:dev`). Verification/reset mail lands in `.alchemy/local/email/`. Never put production credentials in `.dev.vars`.
