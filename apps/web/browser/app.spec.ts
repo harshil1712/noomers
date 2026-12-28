@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { defaultDashboard, type DashboardOptions } from "../src/config";
 
 const owner = {
@@ -509,6 +509,37 @@ test("a disconnected realtime feed does not pass its last count off as live", as
   await expect(page.getByRole("heading", { name: "12", exact: true })).toHaveCount(0);
   await page.getByRole("tab", { name: "Overview" }).click();
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+});
+
+test("a brand-new site announces its first visit instead of a wall of zeros", async ({ page }) => {
+  await serveApp(page, true);
+  await page.route(
+    (url) => url.pathname === "/api/dashboard/stats",
+    (route) =>
+      route.fulfill({
+        json: { views: 0, visitors: 0, visits: 0, awaitingFirstVisit: true },
+      }),
+  );
+  let socket: WebSocketRoute | null = null;
+  await page.routeWebSocket("**/realtime/*", (s) => {
+    socket = s;
+  });
+  await page.goto(`/dashboard?site=${domain}`);
+  const banner = page.getByRole("status");
+  await expect(banner).toContainText("Waiting for your first visit");
+  socket!.send(
+    JSON.stringify({
+      currentVisitors: 1,
+      visitors30m: 1,
+      pageviews30m: 1,
+      pageviewsPerMinute: [],
+      topPages: [],
+      topReferrers: [],
+      topCountries: [],
+      recentEvents: [],
+    }),
+  );
+  await expect(banner).toContainText("First visit received");
 });
 
 test("a user can use mobile navigation and return to the sites overview", async ({ page }) => {

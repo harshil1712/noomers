@@ -20,6 +20,7 @@ export interface StatsMetrics {
 
 export interface StatsResponse extends StatsMetrics {
   previous?: StatsMetrics;
+  awaitingFirstVisit?: boolean;
 }
 
 export interface TimeseriesResponse {

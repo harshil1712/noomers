@@ -131,6 +131,20 @@ describe("D1 migration baseline", () => {
     expect(violations.results).toEqual([]);
   });
 
+  test("get and list expose the TEXT created_at as epoch milliseconds", async () => {
+    const domain = `created-${crypto.randomUUID().slice(0, 8)}.test`;
+    const owner = await seedUser();
+    const repository = new SitesRepository(env.DB);
+    await repository.create({ domain, ownerId: owner });
+    await env.DB.prepare("UPDATE sites SET created_at = ? WHERE domain = ?")
+      .bind("2026-01-02 03:04:05", domain)
+      .run();
+    const expected = Date.UTC(2026, 0, 2, 3, 4, 5);
+    expect((await repository.get(domain, owner))?.createdAt).toBe(expected);
+    const { sites } = await repository.list({ ownerId: owner });
+    expect(sites.find((site) => site.domain === domain)?.createdAt).toBe(expected);
+  });
+
   test("site deletion records a tombstone with its site_key", async () => {
     const domain = "deleteme.example";
     const repository = new SitesRepository(env.DB);

@@ -19,7 +19,7 @@ import {
   Text,
   Tooltip,
 } from "@cloudflare/kumo";
-import { ArrowSquareOut, Globe, X } from "@phosphor-icons/react";
+import { ArrowSquareOut, Globe, Info, X } from "@phosphor-icons/react";
 import { useDocumentTitle } from "../../lib/use-document-title";
 import { themeColor, useIsDark } from "../../lib/use-is-dark";
 import { refreshSites, useSites as useSharedSites } from "../../lib/use-sites";
@@ -687,55 +687,72 @@ function KpiStrip({
   ];
 
   return (
-    <Surface className="overflow-hidden rounded-xl">
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
-        {tiles.map((t, i) => {
-          const selected = t.toggle === metric;
-          const inner = (
-            <>
-              <span className="mono-label">{t.label}</span>
-              <div className="mt-1 flex items-center gap-2">
-                {t.live && realtime.status === "live" && (
-                  <span className="live-dot" aria-hidden="true" title={realtime.status} />
-                )}
-                <span className="whitespace-nowrap tabular-nums">
-                  <Text variant="heading1" as="h2">
-                    {t.value}
-                  </Text>
-                </span>
+    <>
+      {data?.awaitingFirstVisit && (
+        <div role="status">
+          <Banner
+            icon={<Info weight="fill" />}
+            title={
+              realtime.stats?.pageviews30m ? "First visit received" : "Waiting for your first visit"
+            }
+            description={
+              realtime.stats?.pageviews30m
+                ? "Your reports will fill in within about five minutes. Reload the page to see them."
+                : "Add the tracking code to your site, then open a page. Visits from localhost aren't counted."
+            }
+          />
+        </div>
+      )}
+      <Surface className="overflow-hidden rounded-xl">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
+          {tiles.map((t, i) => {
+            const selected = t.toggle === metric;
+            const inner = (
+              <>
+                <span className="mono-label">{t.label}</span>
+                <div className="mt-1 flex items-center gap-2">
+                  {t.live && realtime.status === "live" && (
+                    <span className="live-dot" aria-hidden="true" title={realtime.status} />
+                  )}
+                  <span className="whitespace-nowrap tabular-nums">
+                    <Text variant="heading1" as="h2">
+                      {t.value}
+                    </Text>
+                  </span>
+                </div>
+                <div className="mt-1 min-h-6">
+                  {t.live && realtime.status !== "live" ? (
+                    <Text variant="secondary" size="sm">
+                      {realtime.status === "offline" ? "Offline" : "Connecting…"}
+                    </Text>
+                  ) : (
+                    t.delta
+                  )}
+                </div>
+              </>
+            );
+            const cls = `flex flex-col justify-start border-kumo-hairline border-t-2 px-5 py-4 ${
+              selected ? "border-t-kumo-brand bg-kumo-tint" : "border-t-transparent"
+            } ${i % 2 === 1 ? "" : "border-r"} sm:border-r ${i === 5 ? "sm:border-r-0" : ""}`;
+            return t.toggle ? (
+              <button
+                key={t.label}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => onSelectMetric(t.toggle!)}
+                className={`text-left ${cls}`}
+              >
+                {inner}
+              </button>
+            ) : (
+              <div key={t.label} className={cls}>
+                {inner}
               </div>
-              <div className="mt-1 min-h-6">
-                {t.live && realtime.status !== "live" ? (
-                  <Text variant="secondary" size="sm">
-                    {realtime.status === "offline" ? "Offline" : "Connecting…"}
-                  </Text>
-                ) : (
-                  t.delta
-                )}
-              </div>
-            </>
-          );
-          const cls = `flex flex-col justify-start border-kumo-hairline border-t-2 px-5 py-4 ${
-            selected ? "border-t-kumo-brand bg-kumo-tint" : "border-t-transparent"
-          } ${i % 2 === 1 ? "" : "border-r"} sm:border-r ${i === 5 ? "sm:border-r-0" : ""}`;
-          return t.toggle ? (
-            <button
-              key={t.label}
-              type="button"
-              aria-pressed={selected}
-              onClick={() => onSelectMetric(t.toggle!)}
-              className={`text-left ${cls}`}
-            >
-              {inner}
-            </button>
-          ) : (
-            <div key={t.label} className={cls}>
-              {inner}
-            </div>
-          );
-        })}
-      </div>
-    </Surface>
+            );
+          })}
+        </div>
+      </Surface>
+    </>
   );
 }
 

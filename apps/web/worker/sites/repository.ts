@@ -23,6 +23,7 @@ export interface Site {
   siteKey: string;
   trackerId: string;
   timezone: string;
+  createdAt: number;
   customProperties: string[];
   trackerScriptConfiguration: TrackerScriptConfiguration;
   collectionFilters: CollectionFilters;
@@ -33,6 +34,7 @@ interface SiteRow {
   site_key: string | null;
   tracker_id: string;
   timezone: string;
+  created_at: number;
   custom_properties?: string;
   tracker_script_configuration: string;
   collection_filters: string;
@@ -168,6 +170,7 @@ function toSite(row: SiteRow): Site {
     siteKey: row.site_key,
     trackerId: row.tracker_id,
     timezone: row.timezone,
+    createdAt: row.created_at,
     customProperties,
     trackerScriptConfiguration: mergeTrackerConfiguration(DEFAULT_TRACKER_CONFIGURATION, stored),
     collectionFilters: parseStoredCollectionFilters(row.collection_filters, row.domain),
@@ -197,6 +200,7 @@ export class SitesRepository {
     const row = await this.database
       .prepare(
         `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration, collection_filters,
+                    unixepoch(created_at) * 1000 AS created_at,
                     COALESCE((
                         SELECT json_group_array(property) FROM (
                             SELECT property FROM custom_properties
@@ -281,6 +285,7 @@ export class SitesRepository {
     const direction = input.before ? "DESC" : "ASC";
     const statement = this.database.prepare(
       `SELECT domain, site_key, tracker_id, timezone, tracker_script_configuration, collection_filters,
+                unixepoch(created_at) * 1000 AS created_at,
                 COALESCE((
                     SELECT json_group_array(property) FROM (
                         SELECT property FROM custom_properties
@@ -335,6 +340,7 @@ export class SitesRepository {
       siteKey: crypto.randomUUID(),
       trackerId: crypto.randomUUID(),
       timezone: normalizeTimezone(input.timezone),
+      createdAt: Date.now(),
       customProperties: [],
       trackerScriptConfiguration: mergeTrackerConfiguration(
         DEFAULT_TRACKER_CONFIGURATION,
@@ -414,6 +420,7 @@ export class SitesRepository {
       siteKey: current.siteKey,
       trackerId: current.trackerId,
       timezone: input.timezone ? normalizeTimezone(input.timezone) : current.timezone,
+      createdAt: current.createdAt,
       customProperties: current.customProperties,
       trackerScriptConfiguration: mergeTrackerConfiguration(
         current.trackerScriptConfiguration,

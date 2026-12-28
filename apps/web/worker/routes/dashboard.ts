@@ -41,7 +41,7 @@ export type Ctx = {
 async function resolveSiteContext(
   c: Ctx,
   site: string,
-): Promise<{ domain: string; timezone: string; siteKey: string } | Response> {
+): Promise<{ domain: string; timezone: string; siteKey: string; createdAt: number } | Response> {
   const auth = authorizeDashboard(c.user);
   if (!auth.ok) return Response.json({ error: auth.message }, { status: auth.status });
   let record;
@@ -53,7 +53,12 @@ async function resolveSiteContext(
   if (!record) {
     return Response.json({ error: "Site not found" }, { status: 404 });
   }
-  return { domain: record.domain, timezone: record.timezone || "Etc/UTC", siteKey: record.siteKey };
+  return {
+    domain: record.domain,
+    timezone: record.timezone || "Etc/UTC",
+    siteKey: record.siteKey,
+    createdAt: record.createdAt,
+  };
 }
 
 function dateRange(interval: string, tz: string): { startDate: Date; endDate: Date } | null {
@@ -193,7 +198,7 @@ export async function stats(c: Ctx, request: Request) {
   const { interval, site } = paramsFromUrl(request.url);
   const siteCtx = await resolveSiteContext(c, site);
   if (siteCtx instanceof Response) return siteCtx;
-  const { timezone: tz, siteKey } = siteCtx;
+  const { timezone: tz, siteKey, createdAt } = siteCtx;
   const filters = getFiltersFromSearchParams(searchParams(request));
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
@@ -209,11 +214,19 @@ export async function stats(c: Ctx, request: Request) {
   });
   const span = endDate.getTime() - startDate.getTime();
   const prevStart = new Date(startDate.getTime() - span);
+  // A site younger than its previous window has nothing to compare against;
+  // imported history can still predate the site row.
+  const comparable = createdAt <= prevStart.getTime() || Boolean(c.env.R2_SQL_IMPORT_TABLE);
   const [m, prev] = await Promise.all([
     analytics.getSessionMetrics(siteKey, startDate, endDate, filters),
-    analytics.getSessionMetrics(siteKey, prevStart, startDate, filters),
+    comparable ? analytics.getSessionMetrics(siteKey, prevStart, startDate, filters) : undefined,
   ]);
-  return Response.json({ ...toStatsMetrics(m), previous: toStatsMetrics(prev) });
+  return Response.json({
+    ...toStatsMetrics(m),
+    previous: prev && toStatsMetrics(prev),
+    awaitingFirstVisit:
+      Object.keys(filters).length === 0 && m.visits === 0 && createdAt >= startDate.getTime(),
+  });
 }
 
 /** GET /api/dashboard/timeseries */
