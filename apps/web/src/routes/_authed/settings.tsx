@@ -40,11 +40,6 @@ import {
   TimezonePicker,
 } from "../../components/dashboard/add-site-dialog";
 
-const sections = [
-  { value: "account", label: "Account" },
-  { value: "sites", label: "Sites" },
-  { value: "keys", label: "API keys" },
-] as const;
 interface SettingsSearch {
   section?: "sites" | "keys";
 }
@@ -76,17 +71,22 @@ function useHasPassword(): boolean | null {
 function Settings() {
   const { dashboard } = usePublicConfig();
   const requested = Route.useSearch().section;
-  // A deployment without API keys lands on Account even for ?section=keys.
-  const section =
-    requested === "keys" && !dashboard.apiKeysEnabled ? "account" : (requested ?? "account");
-  useDocumentTitle(`${sections.find((item) => item.value === section)?.label} · Settings`);
+  const tabs = [
+    { value: "account", label: "Account" },
+    { value: "sites", label: "Sites" },
+  ];
+  if (dashboard.apiKeysEnabled) tabs.push({ value: "keys", label: "API keys" });
+  else if (dashboard.connectedApps !== "off") tabs.push({ value: "keys", label: "Connected apps" });
+  // A section this deployment doesn't offer lands on Account.
+  const { value: section, label } = tabs.find((tab) => tab.value === requested) ?? tabs[0];
+  useDocumentTitle(`${label} · Settings`);
   const navigate = Route.useNavigate();
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 sm:p-6">
       <PageHeader title="Settings" />
       <Tabs
         variant="underline"
-        tabs={sections.filter((item) => item.value !== "keys" || dashboard.apiKeysEnabled)}
+        tabs={tabs}
         value={section}
         onValueChange={(value) =>
           void navigate({
@@ -98,8 +98,8 @@ function Settings() {
         <SitesSettings />
       ) : section === "keys" ? (
         <>
-          <ApiKeysSection />
-          <ConnectedAppsSection />
+          {dashboard.apiKeysEnabled && <ApiKeysSection />}
+          {dashboard.connectedApps !== "off" && <ConnectedAppsSection />}
         </>
       ) : (
         <AccountSettings />

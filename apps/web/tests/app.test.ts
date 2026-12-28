@@ -144,6 +144,7 @@ describe("worker", () => {
       siteDeletionEnabled: false,
       accountDeletionEnabled: false,
       apiKeysEnabled: false,
+      connectedApps: "read",
       siteIconsEnabled: false,
     };
     const app = createApp({ dashboard });

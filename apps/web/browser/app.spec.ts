@@ -551,13 +551,14 @@ const hostedDashboard: DashboardOptions = {
   siteDeletionEnabled: false,
   accountDeletionEnabled: false,
   apiKeysEnabled: false,
+  connectedApps: "read",
   siteIconsEnabled: false,
   accountLink: { label: "Manage account", path: "/account/manage" },
 };
 
 async function stubHostedDocument(page: Page) {
   for (const path of ["/account/login", "/account/setup", "/account/manage"]) {
-    await page.route(`**${path}`, (route) =>
+    await page.route(`**${path}**`, (route) =>
       route.fulfill({
         contentType: "text/html",
         body: `<!doctype html><title>hosted</title><h1>Hosted ${path}</h1>`,
@@ -657,7 +658,7 @@ test("the boot theme script applies the OS preference before paint and follows c
   await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
 });
 
-test("hosted: settings hides keys and destructive controls; ?section=keys lands on Account", async ({
+test("hosted: settings shows Connected apps instead of keys; destructive controls hidden", async ({
   page,
 }) => {
   await serveApp(page, true, hostedDashboard);
@@ -670,10 +671,15 @@ test("hosted: settings hides keys and destructive controls; ?section=keys lands 
   await expect(page.getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true");
   await page.goto("/settings?section=keys");
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page).toHaveTitle("Connected apps · Settings · noomers");
   await expect(page.getByRole("tab", { name: "API keys" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Delete account" })).toHaveCount(0);
   // Profile stays on Account; reporting timezone stays on Sites.
+  await page.getByRole("tab", { name: "Account" }).click();
   await expect(page.getByLabel("Name", { exact: false })).toBeVisible();
   expect(keyReads).toHaveLength(0);
 
@@ -681,6 +687,78 @@ test("hosted: settings hides keys and destructive controls; ?section=keys lands 
   await expect(page.getByRole("combobox", { name: "Reporting timezone" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Delete site" })).toHaveCount(0);
   await expect(page.getByRole("main").getByRole("button", { name: "Add site" })).toBeVisible();
+});
+
+test("hosted: a signed-out visitor to /connect lands on sign-in with the consent next", async ({
+  page,
+}) => {
+  await serveApp(page, false, hostedDashboard);
+  await stubHostedDocument(page);
+  const requestParam = "client_id%3Dhttps%253A%252F%252Fclient.example%26state%3D123";
+  await page.goto(`/connect?request=${requestParam}`);
+  await expect(page).toHaveURL(/\/account\/login\?next=/);
+  await expect(page.getByRole("heading", { name: "Hosted /account/login" })).toBeVisible();
+  const next = new URL(page.url()).searchParams.get("next") ?? "";
+  expect(next).toBe(`/connect?request=${requestParam}`);
+});
+
+test("hosted: the consent page offers read-only access only", async ({ page }) => {
+  await serveApp(page, true, hostedDashboard);
+  await page.route("**/api/dashboard/oauth/request**", (route) =>
+    route.fulfill({
+      json: {
+        handle: "h4.sig",
+        client_name: "Test Client",
+        client_domain: "client.example",
+        redirect_host: "client.example",
+        redirect_is_loopback: false,
+      },
+    }),
+  );
+  let decision: { handle: string; decision: string; write: boolean } | null = null;
+  await page.route("**/api/dashboard/oauth/decision", (route) => {
+    decision = route.request().postDataJSON();
+    return route.fulfill({ json: { redirect_to: "https://client.example/callback?code=x" } });
+  });
+  await page.goto("/connect?request=client_id%3Dx");
+  await expect(
+    page.getByRole("heading", { name: "Connect Test Client to noomers?" }),
+  ).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await expect(
+    page.getByText("It can see your analytics, sites and goals. It can't change anything."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect
+    .poll(() => decision)
+    .toEqual({ handle: "h4.sig", decision: "approve", write: false });
+});
+
+test("hosted: settings Connected apps tab lists apps and the /mcp address", async ({ page }) => {
+  await serveApp(page, true, hostedDashboard);
+  await page.route("**/api/dashboard/connected-apps**", (route) =>
+    route.fulfill({
+      json: {
+        connected_apps: [
+          {
+            id: "g1",
+            client_name: "Test Client",
+            client_domain: "client.example",
+            access: "read",
+            created_at: 1767225600000,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/settings?section=keys");
+  await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("tab", { name: "API keys" })).toHaveCount(0);
+  await expect(page.getByText("Test Client", { exact: true })).toBeVisible();
+  await expect(page.getByText(`${new URL(page.url()).origin}/mcp`)).toBeVisible();
 });
 
 test("hosted: site cards never request /favicon", async ({ page }) => {

@@ -20,10 +20,15 @@ export const Route = createFileRoute("/_authed")({
       // A hosted deployment can send signed-out visitors somewhere else
       // entirely (full document, possibly off this app).
       const { dashboard } = await loadPublicConfig();
-      if (dashboard.signInPath !== "/sign-in") {
-        throw redirect({ href: dashboard.signInPath, reloadDocument: true });
-      }
       const next = safeConnectNext(location.href);
+      if (dashboard.signInPath !== "/sign-in") {
+        throw redirect({
+          href: next
+            ? `${dashboard.signInPath}?next=${encodeURIComponent(next)}`
+            : dashboard.signInPath,
+          reloadDocument: true,
+        });
+      }
       throw redirect({ to: "/sign-in", search: { notice: undefined, next } });
     }
     // Seed the session atom from the verified route session so a failed mount
