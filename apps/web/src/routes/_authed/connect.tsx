@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Banner, Button, LinkButton, Loader, Radio, Surface, Text } from "@cloudflare/kumo";
 import { Warning } from "@phosphor-icons/react";
 import { dashboardApi } from "../../lib/dashboard-api";
+import { usePublicConfig } from "../../lib/public-config";
 import type { OAuthConsentRequest } from "../../lib/dashboard-api";
 import { useSession } from "../../lib/auth-client";
 import { useDocumentTitle } from "../../lib/use-document-title";
@@ -21,6 +22,7 @@ function ConnectPage() {
   useDocumentTitle("Connect an app");
   const { request: rawRequest } = Route.useSearch();
   const { data: session } = useSession();
+  const { dashboard } = usePublicConfig();
   const [details, setDetails] = useState<OAuthConsentRequest | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [access, setAccess] = useState<"read" | "write">("read");
@@ -64,7 +66,7 @@ function ConnectPage() {
       const res = await dashboardApi.oauthDecision({
         handle: details.handle,
         decision,
-        write: access === "write",
+        write: dashboard.connectedApps === "write" && access === "write",
       });
       window.location.assign(res.redirect_to);
     } catch (error) {
@@ -124,24 +126,30 @@ function ConnectPage() {
                 description="This sends access to an app on your computer. Continue only if you just started connecting it."
               />
             )}
-            <Radio.Group
-              legend="Access"
-              appearance="card"
-              value={access}
-              onValueChange={(value) => setAccess(value === "write" ? "write" : "read")}
-              disabled={submitting !== null}
-            >
-              <Radio.Item
-                value="read"
-                label="Read-only"
-                description="See your analytics, sites and goals."
-              />
-              <Radio.Item
-                value="write"
-                label="Read and create"
-                description="Also create new sites and goals."
-              />
-            </Radio.Group>
+            {dashboard.connectedApps === "write" ? (
+              <Radio.Group
+                legend="Access"
+                appearance="card"
+                value={access}
+                onValueChange={(value) => setAccess(value === "write" ? "write" : "read")}
+                disabled={submitting !== null}
+              >
+                <Radio.Item
+                  value="read"
+                  label="Read-only"
+                  description="See your analytics, sites and goals."
+                />
+                <Radio.Item
+                  value="write"
+                  label="Read and create"
+                  description="Also create new sites and goals."
+                />
+              </Radio.Group>
+            ) : (
+              <Text variant="secondary" size="sm">
+                It can see your analytics, sites and goals. It can't change anything.
+              </Text>
+            )}
             <FormError message={decisionError} />
             <div className="flex justify-end gap-2">
               <Button

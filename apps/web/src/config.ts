@@ -17,6 +17,8 @@ export type DashboardOptions = {
   siteDeletionEnabled: boolean;
   accountDeletionEnabled: boolean;
   apiKeysEnabled: boolean;
+  /** Which access the consent page offers; "off" hides the settings section. */
+  connectedApps: "off" | "read" | "write";
   siteIconsEnabled: boolean;
   /** Optional external account link shown in the user menu (hosted shells). */
   accountLink?: { label: string; path: string } | null;
@@ -29,5 +31,6 @@ export const defaultDashboard: DashboardOptions = {
   siteDeletionEnabled: true,
   accountDeletionEnabled: true,
   apiKeysEnabled: true,
+  connectedApps: "write",
   siteIconsEnabled: true,
 };
