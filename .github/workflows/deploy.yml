@@ -14,7 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
       - uses: voidzero-dev/setup-vp@68f39c78aaf39be468cabd2afb09c162574c84af # v1.21.2
-      - run: vp install --frozen-lockfile
+        with:
+          cache: true
+          run-install: |
+            - args: ['--frozen-lockfile']
       - name: Read project config
         id: cfg
         run: |

@@ -1,3 +1,4 @@
+import cloudflare from "@cloudflare/oxlint-config/vite-plus";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
@@ -13,7 +14,10 @@ export default defineConfig({
     ],
   },
   lint: {
+    extends: [cloudflare],
+    env: cloudflare.env,
     ignorePatterns: [
+      ...cloudflare.ignorePatterns,
       "tooling/**",
       ".devin/**",
       ".agents/**",
@@ -59,7 +63,43 @@ export default defineConfig({
       "anti-slop/no-unknown-type-aliases": "error",
       "anti-slop/no-unsafe-dictionary-type": "error",
       "anti-slop/no-widen-then-assert": "error",
+
+      // Cloudflare preset rules that existing code doesn't meet yet. To adopt
+      // one, delete its line and fix what `vp lint` reports.
+      // Style:
+      curly: "off",
+      "import/consistent-type-specifier-style": "off",
+      "import/no-namespace": "off",
+      "react/no-unescaped-entities": "off",
+      "typescript/array-type": "off",
+      "typescript/consistent-type-imports": "off",
+      "unicorn/catch-error-name": "off",
+      "unicorn/consistent-function-scoping": "off",
+      "unicorn/numeric-separators-style": "off",
+      "unicorn/prefer-at": "off",
+      "unicorn/prefer-dom-node-append": "off",
+      "unicorn/prefer-string-raw": "off",
+      "unicorn/prefer-string-replace-all": "off",
+      // Correctness, each needs a review of the code it flags:
+      "@nkzw/no-instanceof": "off",
+      eqeqeq: "off",
+      "react/exhaustive-deps": "off",
+      "react/set-state-in-effect": "off",
+      "typescript/no-non-null-assertion": "off",
+      "typescript/no-unnecessary-type-assertion": "off",
+      "typescript/no-unsafe-argument": "off",
+      "typescript/no-unsafe-assignment": "off",
+      "typescript/no-unsafe-call": "off",
+      "typescript/no-unsafe-member-access": "off",
+      "typescript/no-unsafe-type-assertion": "off",
+      // By design: the Worker logs through console.
+      "no-console": "off",
     },
+    overrides: [
+      // By design: TanStack Router redirects by throwing.
+      { files: ["**/*.{ts,tsx}"], rules: { "typescript/only-throw-error": "off" } },
+      { files: ["**/*.astro"], globals: { Astro: "readonly" } },
+    ],
     options: { typeAware: true, typeCheck: true },
   },
 });

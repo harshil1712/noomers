@@ -3,7 +3,6 @@ import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
 import { SPA_CSP } from "./security-headers";
 import { authRateLimit } from "./middleware/rate-limit";
-import { createAuth } from "./auth";
 import { publicConfigRoutes } from "./routes/public-config";
 import { handleCollect, handleCache } from "./routes/collect";
 import { handleHealth, handleReady } from "./routes/health";
@@ -11,7 +10,6 @@ import { handleRealtimeRoute } from "./routes/realtime";
 import { handleTrackerScript } from "./routes/scripts";
 import { handleFavicon } from "./routes/favicon";
 import { sitesApi } from "./routes/v1-sites";
-import { handleMcp } from "./routes/mcp";
 import {
   handleAuthorizationServerFetch,
   handleAuthorizeRedirect,
@@ -146,15 +144,18 @@ export function createApp(options: AppOptions = {}) {
   app.route("/", sitesApi);
 
   // --- MCP + OAuth -------------------------------------------------------------
-  app.all("/mcp", (c) =>
-    handleMcp(
+  // Loaded on first use: the MCP library is a large part of Worker startup,
+  // and every other route (including /collect) would pay for it.
+  app.all("/mcp", async (c) => {
+    const { handleMcp } = await import("./routes/mcp");
+    return handleMcp(
       c.req.raw,
       c.env,
       c.executionCtx as ExecutionContext,
       sessionAnalyticsFactory(c.env, (p) => c.executionCtx.waitUntil(p)),
       c.get("siteIdentityMode"),
-    ),
-  );
+    );
+  });
 
   // OAuth 2.0 authorization server for MCP web assistants (requires OAUTH_KV).
   app.get("/oauth/authorize", (c) => handleAuthorizeRedirect(c.req.raw, c.env));
@@ -214,6 +215,8 @@ export function createApp(options: AppOptions = {}) {
     await next();
   });
   app.on(["GET", "POST"], "/api/auth/*", async (c) => {
+    // Loaded on first use, like /mcp: collection and /api/v1 never need it.
+    const { createAuth } = await import("./auth");
     const res = await createAuth(c.env).handler(c.req.raw);
     // Copy before mutation — the handler's response headers are immutable.
     return new Response(res.body, res);
