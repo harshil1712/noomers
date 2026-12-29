@@ -1,0 +1,31 @@
+apps/web/src/routes/_authed/dashboard.tsx
+  s_9ba8543fae5b54::t_83d2e6a3511921 14,377-396
+packages/tracker/README.md
+  s_ac70ac42e038db::t_4b2b470506674a 22
+packages/tracker/SERVER.md
+  s_ac70ac42e038db::t_0d0ca596ffbe85 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7ea782e7bb17989c5dc50d88fb9784e059a6191",
+  "prompts": {},
+  "sessions": {
+    "s_9ba8543fae5b54": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "wiry-army",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    },
+    "s_ac70ac42e038db": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "orchid-radio",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
