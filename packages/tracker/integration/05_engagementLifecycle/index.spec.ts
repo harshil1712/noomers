@@ -12,7 +12,7 @@ test("flushes engagement delta before SPA pageview navigation", async ({
 
     await page.goto("http://localhost:3004/05_engagementLifecycle/");
 
-    // Wait for the initial pageview (and any cache request) to settle.
+    // Wait for the initial pageview to settle.
     await page.waitForTimeout(500);
 
     // Allow enough visible time for the engagement delta to exceed the 1s

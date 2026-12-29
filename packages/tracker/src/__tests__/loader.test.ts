@@ -19,8 +19,6 @@ function installScript(attrs: Record<string, string>) {
 
 async function loadTracker() {
     vi.resetModules();
-    const requestModule = await import("../lib/request");
-    vi.spyOn(requestModule, "checkCacheStatus").mockResolvedValue({ ht: 1 });
     await import("../tracker");
     return import("../index");
 }

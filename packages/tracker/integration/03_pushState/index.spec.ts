@@ -13,7 +13,6 @@ test("tracks pushState and popState events as pageviews", async ({ page }) => {
         }
     });
 
-    // Also listen for cache requests to help with debugging
     const cacheRequests: Request[] = [];
     page.on("request", (request) => {
         if (request.url().includes("/cache")) {
@@ -23,7 +22,7 @@ test("tracks pushState and popState events as pageviews", async ({ page }) => {
 
     await page.goto("http://localhost:3004/03_pushState/");
 
-    // Wait for the collect request to be made after the cache request
+    // Wait for the collect request to be made
     await page.waitForTimeout(500);
 
     expect(collectRequests).toHaveLength(1);
@@ -43,7 +42,7 @@ test("tracks pushState and popState events as pageviews", async ({ page }) => {
     // assert url changed
     expect(page.url()).toBe("http://localhost:3004/03_pushState/part_2");
 
-    // Wait for the collect request to be made after the cache request
+    // Wait for the collect request to be made
     await page.waitForTimeout(500);
 
     expect(collectRequests).toHaveLength(2);
@@ -63,7 +62,7 @@ test("tracks pushState and popState events as pageviews", async ({ page }) => {
         waitUntil: "networkidle",
     });
 
-    // Wait for the collect request to be made after the cache request
+    // Wait for the collect request to be made
     await page.waitForTimeout(500);
 
     expect(page.url()).toBe("http://localhost:3004/03_pushState/");
@@ -76,4 +75,7 @@ test("tracks pushState and popState events as pageviews", async ({ page }) => {
     expect(params.get("h")).toBe("http://localhost"); // drops port
     expect(params.get("p")).toBe("/03_pushState/");
     expect(params.get("r")).toBe("");
+
+    // Pageviews are sent directly, without a /cache request first
+    expect(cacheRequests).toHaveLength(0);
 });
