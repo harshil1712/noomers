@@ -123,7 +123,12 @@ describe("Shared Request Utils", () => {
             });
         });
 
-        it("should reject invalid or oversized event properties", () => {
+        it.each([
+            [{}, "Event properties must be strings"],
+            [NaN, "Event properties must be strings"],
+            [Infinity, "Event properties must be strings"],
+            ["x".repeat(2049), "must not exceed 2048 characters"],
+        ])("should reject invalid or oversized event property %#", (value, message) => {
             expect(() =>
                 buildCollectRequestParams(
                     "test-site",
@@ -134,40 +139,10 @@ describe("Shared Request Utils", () => {
                     undefined,
                     {
                         name: "Signup",
-                        props: { nested: {} } as never,
+                        props: { value } as never,
                     },
                 ),
-            ).toThrow("Event properties must be strings");
-
-            expect(() =>
-                buildCollectRequestParams(
-                    "test-site",
-                    "example.com",
-                    "/signup",
-                    "",
-                    {},
-                    undefined,
-                    {
-                        name: "Signup",
-                        props: { value: NaN },
-                    },
-                ),
-            ).toThrow("Event properties must be strings");
-
-            expect(() =>
-                buildCollectRequestParams(
-                    "test-site",
-                    "example.com",
-                    "/signup",
-                    "",
-                    {},
-                    undefined,
-                    {
-                        name: "Signup",
-                        props: { value: "x".repeat(2049) },
-                    },
-                ),
-            ).toThrow("must not exceed 2048 characters");
+            ).toThrow(message);
         });
 
         it("should merge UTM parameters", () => {

@@ -162,8 +162,8 @@ describe("api", () => {
             let params = new URL(String(fetchCalls[1][0])).searchParams;
             expect(params.get("p")).toBe("/another-page");
 
-            // Navigating back to the original path sends another pageview
-            window.history.pushState({}, "", "/");
+            // Going back to the original path sends another pageview
+            window.history.replaceState({}, "", "/");
             window.dispatchEvent(new Event("popstate"));
             await new Promise((resolve) => setTimeout(resolve, 50));
             expect(fetchCalls).toHaveLength(3);
