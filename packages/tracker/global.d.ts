@@ -5,6 +5,7 @@ declare global {
         noomers?: {
             q?: ArrayLike<unknown>[];
             track: (name: string, opts?: TrackEventOpts) => void;
+            siteId?: string;
         };
     }
 }

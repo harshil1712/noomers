@@ -131,8 +131,7 @@ describe("api", () => {
     });
 
     describe("autoTrackPageviews", () => {
-        test("initializes with autoTrackPageviews", async () => {
-            // Initialize with autoTrackPageviews: true
+        test("tracks a pageview only when the path changes", async () => {
             noomers.init({
                 siteId: "test-id",
                 reportOnLocalhost: true,
@@ -143,28 +142,33 @@ describe("api", () => {
             // Wait for setTimeout in the Client constructor to execute
             await new Promise((resolve) => setTimeout(resolve, 50));
 
-            // Check that at least one XHR request was made (initial pageview)
-            expect(fetchCalls.length).toBeGreaterThan(0);
+            // Initial pageview
+            expect(fetchCalls).toHaveLength(1);
 
-            // Trigger a navigation event
+            // A popstate that doesn't change the path sends nothing
             window.dispatchEvent(new Event("popstate"));
-
-            // Wait for the navigation event to be processed
             await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(fetchCalls).toHaveLength(1);
 
-            // Check that another XHR request was made (after navigation)
-            const initialCount = fetchCalls.length;
-            expect(initialCount).toBeGreaterThan(1);
+            // A query-only navigation doesn't change the path either
+            window.history.pushState({}, "", "?sort=asc");
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(fetchCalls).toHaveLength(1);
 
-            // Trigger another navigation event
+            // A path change sends a pageview for the new path
             window.history.pushState({}, "", "/another-page");
-            window.dispatchEvent(new Event("popstate"));
-
-            // Wait for the second navigation event to be processed
             await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(fetchCalls).toHaveLength(2);
+            let params = new URL(String(fetchCalls[1][0])).searchParams;
+            expect(params.get("p")).toBe("/another-page");
 
-            // Check that a third XHR request was made
-            expect(fetchCalls.length).toBeGreaterThan(initialCount);
+            // Navigating back to the original path sends another pageview
+            window.history.pushState({}, "", "/");
+            window.dispatchEvent(new Event("popstate"));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(fetchCalls).toHaveLength(3);
+            params = new URL(String(fetchCalls[2][0])).searchParams;
+            expect(params.get("p")).toBe("/");
         });
     });
 

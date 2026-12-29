@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+    <head>
+        <title>07 Accuracy</title>
+
+        <link rel="canonical" href="http://localhost:3004/home" />
+
+        <script
+            id="noomers-script"
+            data-site-id="your-unique-site-id"
+            data-report-localhost
+            src="http://localhost:3004/tracker.js"
+        ></script>
+        <script
+            data-site-id="your-unique-site-id"
+            data-report-localhost
+            src="http://localhost:3004/tracker.js"
+        ></script>
+    </head>
+    <body>
+        <a href="#section">Section</a>
+        <button
+            id="query"
+            onClick="history.pushState({}, '', '?sort=asc')"
+        >
+            Query
+        </button>
+        <button
+            id="path"
+            onClick="history.pushState({}, '', '/07_accuracy/part_2')"
+        >
+            Part 2
+        </button>
+        <button id="cta" data-noomers-event="cta">CTA</button>
+        <section id="section">Section</section>
+    </body>
+</html>

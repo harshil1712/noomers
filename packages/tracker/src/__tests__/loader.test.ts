@@ -51,6 +51,7 @@ describe("tracker.js loader", () => {
         script = undefined;
         noomersModule?.cleanup();
         noomersModule = undefined;
+        document.body.innerHTML = "";
         delete window.noomers;
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
@@ -136,6 +137,59 @@ describe("tracker.js loader", () => {
             "Event name must be between 1 and 64 characters.",
         );
         expect(eventCalls()).toHaveLength(0);
+    });
+
+    test("a second script copy with the same site id does not double-track", async () => {
+        script = installScript({ "data-report-localhost": "" });
+        noomersModule = await loadTracker();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        const pageviews = () =>
+            fetchCalls.filter(([, init]) => init?.method !== "POST");
+        expect(pageviews()).toHaveLength(1);
+
+        // A fresh copy of the loader sees window.noomers.siteId and backs off
+        const secondModule = await loadTracker();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(pageviews()).toHaveLength(1);
+
+        document.body.innerHTML = `<button data-noomers-event="cta">go</button>`;
+        document.querySelector("button")!.click();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        const events = eventCalls();
+        expect(events).toHaveLength(1);
+        expect(String(events[0][1]?.body)).toContain("en=cta");
+
+        window.noomers!.track("still-works");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(eventCalls()).toHaveLength(2);
+
+        secondModule.cleanup();
+    });
+
+    test("a second script copy with a different site id tracks its own pageview", async () => {
+        script = installScript({ "data-report-localhost": "" });
+        noomersModule = await loadTracker();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(fetchCalls).toHaveLength(1);
+
+        script.remove();
+        script = installScript({ "data-report-localhost": "" });
+        script.setAttribute("data-site-id", "other.com");
+        const secondModule = await loadTracker();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        const pageviews = fetchCalls.filter(
+            ([, init]) => init?.method !== "POST",
+        );
+        expect(pageviews).toHaveLength(2);
+        expect(new URL(String(pageviews[1][0])).searchParams.get("sid")).toBe(
+            "other.com",
+        );
+
+        secondModule.cleanup();
     });
 
     test("does not expose window.noomers without a site id", async () => {

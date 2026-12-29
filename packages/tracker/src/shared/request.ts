@@ -51,8 +51,15 @@ export function buildCollectRequestParams(
 
     if (event) {
         params.en = event.name;
-        if (event.props && Object.keys(event.props).length > 0) {
-            params.ep = serializeEventProperties(event.props);
+        if (event.props) {
+            const props = Object.fromEntries(
+                Object.entries(event.props).filter(
+                    ([, value]) => value !== null && value !== undefined,
+                ),
+            );
+            if (Object.keys(props).length > 0) {
+                params.ep = serializeEventProperties(props);
+            }
         }
         if (event.revenue) {
             params.ra = String(event.revenue.amount);

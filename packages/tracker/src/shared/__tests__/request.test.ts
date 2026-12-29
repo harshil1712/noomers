@@ -63,6 +63,41 @@ describe("Shared Request Utils", () => {
             });
         });
 
+        it("should omit null and undefined event properties", () => {
+            const result = buildCollectRequestParams(
+                "test-site",
+                "example.com",
+                "/signup",
+                "",
+                {},
+                undefined,
+                {
+                    name: "Signup",
+                    props: { a: "1", b: null, c: undefined },
+                },
+            );
+
+            expect(result.ep).toBe(JSON.stringify({ a: "1" }));
+        });
+
+        it("should not set ep when every property is null or undefined", () => {
+            const result = buildCollectRequestParams(
+                "test-site",
+                "example.com",
+                "/signup",
+                "",
+                {},
+                undefined,
+                {
+                    name: "Signup",
+                    props: { b: null, c: undefined },
+                },
+            );
+
+            expect(result.en).toBe("Signup");
+            expect(result).not.toHaveProperty("ep");
+        });
+
         it("should include revenue on custom events", () => {
             const result = buildCollectRequestParams(
                 "test-site",
@@ -100,6 +135,21 @@ describe("Shared Request Utils", () => {
                     {
                         name: "Signup",
                         props: { nested: {} } as never,
+                    },
+                ),
+            ).toThrow("Event properties must be strings");
+
+            expect(() =>
+                buildCollectRequestParams(
+                    "test-site",
+                    "example.com",
+                    "/signup",
+                    "",
+                    {},
+                    undefined,
+                    {
+                        name: "Signup",
+                        props: { value: NaN },
                     },
                 ),
             ).toThrow("Event properties must be strings");

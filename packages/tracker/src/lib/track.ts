@@ -22,7 +22,11 @@ export type TrackEventOpts = TrackPageviewOpts & {
 };
 
 export function autoTrackPageviews(client: Client) {
+    let lastPath = window.location.pathname;
     const cleanupFn = instrumentHistoryBuiltIns(() => {
+        const { pathname } = window.location;
+        if (pathname === lastPath) return;
+        lastPath = pathname;
         void trackPageview(client);
     });
 
@@ -65,19 +69,6 @@ function debugInfo(client: Client, message: string) {
     }
 }
 
-function getCanonicalUrl() {
-    const canonical = document.querySelector(
-        'link[rel="canonical"][href]',
-    ) as HTMLLinkElement;
-    if (!canonical) {
-        return null;
-    }
-
-    const a = document.createElement("a");
-    a.href = canonical.href;
-    return a;
-}
-
 function getBrowserReferrer(hostname: string, referrer: string): string {
     // First, check if we have an explicit referrer parameter
     if (referrer) {
@@ -113,8 +104,7 @@ export async function trackPageview(
     client: Client,
     opts: TrackPageviewOpts = {},
 ) {
-    const canonical = getCanonicalUrl();
-    const location = canonical ?? window.location;
+    const location = window.location;
 
     const skipped = skipReason(client);
     if (skipped) {
@@ -201,8 +191,7 @@ export async function trackEvent(
         return;
     }
 
-    const canonical = getCanonicalUrl();
-    const location = canonical ?? window.location;
+    const location = window.location;
     const url = opts.url || location.pathname + location.search || "/";
     const { hostname, path } = getHostnameAndPath(url, true);
     const referrer = getBrowserReferrer(hostname, opts.referrer || "");
