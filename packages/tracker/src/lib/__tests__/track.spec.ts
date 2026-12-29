@@ -225,6 +225,22 @@ describe("trackPageview", () => {
         expect(makeRequestMock).toHaveBeenCalledTimes(1);
     });
 
+    test("sends the pageview immediately, before an event tracked right after it", () => {
+        const client = new Client({
+            siteId: "test-site",
+            reporterUrl: "https://example.com/collect",
+            autoTrackPageviews: false,
+        });
+
+        void trackPageview(client);
+        expect(makeRequestMock).toHaveBeenCalledTimes(1);
+        expect(makeRequestMock.mock.calls[0][1]).not.toHaveProperty("en");
+
+        void trackEvent(client, "signup");
+        expect(makeRequestMock).toHaveBeenCalledTimes(2);
+        expect(makeRequestMock.mock.calls[1][1]).toHaveProperty("en", "signup");
+    });
+
     describe("skip rules", () => {
         afterEach(() => {
             Reflect.deleteProperty(navigator, "webdriver");
@@ -916,50 +932,5 @@ describe("debug skip logging", () => {
         await trackPageview(debugClient(false));
 
         expect(info).not.toHaveBeenCalled();
-    });
-});
-
-describe("pageview ordering", () => {
-    const makeRequestMock = vi.fn();
-
-    beforeEach(() => {
-        vi.spyOn(requestModule, "makeRequest").mockImplementation(
-            makeRequestMock,
-        );
-        makeRequestMock.mockReset();
-        Object.defineProperty(window, "location", {
-            writable: true,
-            value: {
-                pathname: "/test-path",
-                search: "",
-                host: "example.com",
-                hostname: "example.com",
-            },
-        });
-        Object.defineProperty(document, "visibilityState", {
-            writable: true,
-            configurable: true,
-            value: "visible",
-        });
-    });
-
-    afterEach(() => {
-        vi.restoreAllMocks();
-    });
-
-    test("sends the pageview immediately, before an event tracked right after it", () => {
-        const client = new Client({
-            siteId: "test-site",
-            reporterUrl: "https://example.com/collect",
-            autoTrackPageviews: false,
-        });
-
-        void trackPageview(client);
-        expect(makeRequestMock).toHaveBeenCalledTimes(1);
-        expect(makeRequestMock.mock.calls[0][1]).not.toHaveProperty("en");
-
-        void trackEvent(client, "signup");
-        expect(makeRequestMock).toHaveBeenCalledTimes(2);
-        expect(makeRequestMock.mock.calls[1][1]).toHaveProperty("en", "signup");
     });
 });
