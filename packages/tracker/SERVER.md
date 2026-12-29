@@ -6,9 +6,7 @@ The `@noomers/tracker` package now supports server-side usage through the `/serv
 
 ## Installation
 
-```bash
-npm install @noomers/tracker
-```
+`@noomers/tracker` is not published to npm yet. Install it from this repository.
 
 ## Basic Usage
 

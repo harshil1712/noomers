@@ -19,7 +19,7 @@ noomers.init({
 });
 ```
 
-That's it! Your page views will automatically be tracked and reported to noomers.
+That's it! Your page views will automatically be tracked and reported to noomers. In single-page apps, a new page view is counted when the path changes. Changes to only the query string or `#hash` are not counted.
 
 Page engagement is measured automatically using the Page Visibility API. Active time is paused while the page is hidden and resumed when it becomes visible again. Maximum scroll depth is computed from the deepest visible viewport position and reported alongside engagement events. Engagement deltas and scroll depth are sent on `visibilitychange` to hidden, `pagehide`, and before resetting context during SPA navigation. These engagement events are stored durably for future R2 SQL reporting; average visit duration is currently computed by R2 SQL when Pipeline and R2 SQL are configured.
 
