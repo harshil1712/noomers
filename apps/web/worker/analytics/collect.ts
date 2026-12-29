@@ -455,9 +455,16 @@ export async function recordNormalizedEvent(
   // keep the event for realtime, so realtime never counts an event that never
   // reached history. Awaited — either failing is fail-closed 500.
   if (env.EVENT_STREAM) {
-    await env.EVENT_STREAM.send([
-      durableEvent as unknown as import("cloudflare:pipelines").PipelineRecord,
-    ]);
+    const record = durableEvent as unknown as import("cloudflare:pipelines").PipelineRecord;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await env.EVENT_STREAM.send([record]);
+        break;
+      } catch (error) {
+        if (attempt === 3) throw error;
+        await new Promise((resolve) => setTimeout(resolve, attempt * 300));
+      }
+    }
     // Ingestion is confirmed — a later realtime failure must not undo it.
     onIngested?.();
   }
