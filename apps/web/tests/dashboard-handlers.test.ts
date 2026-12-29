@@ -23,7 +23,7 @@ beforeAll(async () => {
 });
 
 /** D1 stub resolving `sites.get(domain)` with site_key === domain. */
-function siteDbStub(record: unknown = "row") {
+function siteDbStub(record: unknown = "row", createdAt = 0) {
   return {
     prepare: () => ({
       bind: (domain: string) => ({
@@ -34,6 +34,7 @@ function siteDbStub(record: unknown = "row") {
                 site_key: domain,
                 tracker_id: "tracker",
                 timezone: "Etc/UTC",
+                created_at: createdAt,
                 tracker_script_configuration: "{}",
                 custom_properties: "[]",
                 collection_filters: '{"allowedHostnames":[],"blockedReferrerHosts":[]}',
@@ -44,9 +45,12 @@ function siteDbStub(record: unknown = "row") {
   } as unknown as D1Database;
 }
 
-function ctx(analytics: Partial<R2SQLAPI>, opts: { db?: D1Database; user?: SessionUser } = {}) {
+function ctx(
+  analytics: Partial<R2SQLAPI>,
+  opts: { db?: D1Database; user?: SessionUser; env?: Partial<Env> } = {},
+) {
   return {
-    env: { DB: opts.db ?? siteDbStub() } as unknown as Env,
+    env: { DB: opts.db ?? siteDbStub(), ...opts.env } as unknown as Env,
     sessionAnalytics: () => analytics as R2SQLAPI,
     user: opts.user ?? USER,
   };
@@ -284,6 +288,81 @@ describe("dashboard handlers (ported loader tests)", () => {
     expect(start1.getTime() - start2.getTime()).toBe(span);
     expect(filters2).toEqual(filters1);
     expect(filters2).toMatchObject({ referrer: "google.com" });
+  });
+
+  describe("new-site stats", () => {
+    const empty = { views: 0, visitors: 0, visits: 0, bounces: 0, averageVisitDuration: null };
+
+    test("omits previous when the site is younger than the previous window", async () => {
+      const getSessionMetrics = vi.fn().mockResolvedValue({
+        ...empty,
+        views: 3,
+        visitors: 2,
+        visits: 1,
+      });
+      // Created 8 days ago: inside the previous window, before the current one.
+      const createdAt = Date.now() - 8 * 24 * 3600 * 1000;
+      const res = await stats(
+        ctx({ getSessionMetrics }, { db: siteDbStub("row", createdAt) }),
+        url("stats?site=x&interval=7d"),
+      );
+      expect(getSessionMetrics).toHaveBeenCalledTimes(1);
+      const body = await res.json();
+      expect(body).not.toHaveProperty("previous");
+      expect(body.awaitingFirstVisit).toBe(false);
+    });
+
+    test("keeps previous when imported history may predate the site row", async () => {
+      const getSessionMetrics = vi.fn().mockResolvedValue(empty);
+      const createdAt = Date.now() - 24 * 3600 * 1000;
+      const res = await stats(
+        ctx(
+          { getSessionMetrics },
+          { db: siteDbStub("row", createdAt), env: { R2_SQL_IMPORT_TABLE: "imported" } },
+        ),
+        url("stats?site=x&interval=7d"),
+      );
+      expect(getSessionMetrics).toHaveBeenCalledTimes(2);
+      expect(await res.json()).toHaveProperty("previous");
+    });
+
+    test.each([
+      {
+        name: "true for a site created in range with zero visits",
+        createdAt: Date.now() - 1000,
+        metrics: { ...empty },
+        query: "",
+        expected: true,
+      },
+      {
+        name: "false once the site has visits",
+        createdAt: Date.now() - 1000,
+        metrics: { ...empty, visits: 3, visitors: 2, views: 5 },
+        query: "",
+        expected: false,
+      },
+      {
+        name: "false while a filter is applied",
+        createdAt: Date.now() - 1000,
+        metrics: { ...empty },
+        query: "&referrer=google.com",
+        expected: false,
+      },
+      {
+        name: "false for an older quiet site",
+        createdAt: 0,
+        metrics: { ...empty },
+        query: "",
+        expected: false,
+      },
+    ])("awaitingFirstVisit: $name", async ({ createdAt, metrics, query, expected }) => {
+      const getSessionMetrics = vi.fn().mockResolvedValue(metrics);
+      const res = await stats(
+        ctx({ getSessionMetrics }, { db: siteDbStub("row", createdAt) }),
+        url(`stats?site=x&interval=7d${query}`),
+      );
+      expect((await res.json()).awaitingFirstVisit).toBe(expected);
+    });
   });
 
   test("timeseries picks hour/day buckets by interval", async () => {
