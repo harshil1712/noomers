@@ -1,0 +1,43 @@
+apps/web/browser/app.spec.ts
+  s_311099e81815c4::t_5d45868d3d465b 409-418,420,426,431,435,439-445,449-450,452-458,460-463
+  s_311099e81815c4::t_0ef2eeb6ddfeff 1152,1159
+  s_311099e81815c4::t_37587ef4411200 766,770
+  s_311099e81815c4::t_d1d3e957fda2f3 404
+  s_311099e81815c4::t_fbee800d7c23e0 847
+  s_311099e81815c4::t_b27bc02c1e881b 395,397-401
+  s_311099e81815c4::t_ba9a2e18f32e76 1127
+  s_311099e81815c4::t_2f38ab5ce0cddd 1142
+apps/web/src/routes/_authed/settings.tsx
+  s_311099e81815c4::t_06e61b5aefcf63 78-79
+  s_311099e81815c4::t_8db26115fe2429 676
+  s_311099e81815c4::t_97ec62c590c8e0 862-878
+  s_311099e81815c4::t_65aba918786cae 11,17
+  s_311099e81815c4::t_55d154d8c36ddb 647,656
+  s_311099e81815c4::t_cc0941ae4f3737 707-711,735-738,740-775,778-781,787-861,879-917
+AGENTS.md
+  s_311099e81815c4::t_eed38f446e7764 90
+README.md
+  s_311099e81815c4::t_a29f5706427c88 64,70,73
+apps/web/tests/api-keys.test.ts
+  s_311099e81815c4::t_4b3474b8856f7f 152
+apps/web/tests/owner-isolation.test.ts
+  s_311099e81815c4::t_e4edff2e5fb56b 444
+apps/web/worker/api/auth.ts
+  s_311099e81815c4::t_2d3b15bd391764 22,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b45c058181681a80a54e0de7aae5b9ecdd11d94b",
+  "prompts": {},
+  "sessions": {
+    "s_311099e81815c4": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "innovative-driver",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
