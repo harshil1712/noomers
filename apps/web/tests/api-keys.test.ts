@@ -149,7 +149,7 @@ describe("API key authentication", () => {
     const goalId = await seedGoal(domain, { name: "Signup", type: "event", value: "Signup" });
     const { id, key } = await createKey("stats", "stats-only");
     const readOnly = {
-      error: "This API key is read-only. Use a full-access key from Settings → API keys.",
+      error: "This API key is read-only. Use a full-access key from Settings → Integrations.",
     };
     const propBody = new FormData();
     propBody.set("site_id", domain);

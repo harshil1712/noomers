@@ -87,7 +87,7 @@ Local dev: `vp run dev` / `alchemy dev` works with `alchemy login` or an API tok
 
 - Better Auth owns all auth: email+password with mandatory verification, Google OAuth (optional), Turnstile on sign-up/sign-in/reset, `SIGNUP_DISABLED` support (`true` closed, `false` open, empty closes once any verified user, site or API key exists).
 - Dashboard surfaces (`/api/dashboard/*` and `/realtime/:siteId`) require a verified, unsuspended session and enforce direct ownership of sites and API keys. Unverified or suspended signed-in users get 403; there is no application admin role or bootstrap.
-- Plausible APIs authenticate with dashboard-managed API keys (Settings → API keys); `SERVER_EVENTS_TOKEN` gates the server-tracker trust path.
+- Plausible APIs authenticate with dashboard-managed API keys (Settings → Integrations); `SERVER_EVENTS_TOKEN` gates the server-tracker trust path.
 
 ## Non-negotiable invariants
 

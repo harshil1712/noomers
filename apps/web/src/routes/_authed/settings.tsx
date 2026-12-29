@@ -8,12 +8,13 @@ import {
   Dialog,
   Input,
   InputArea,
+  Link,
   Loader,
   Select,
   Tabs,
   Text,
 } from "@cloudflare/kumo";
-import { Copy, Plus, X } from "@phosphor-icons/react";
+import { Plus, X } from "@phosphor-icons/react";
 import { authClient, useSession } from "../../lib/auth-client";
 
 import { SettingsSection } from "../../components/settings-section";
@@ -22,7 +23,6 @@ import { toast } from "../../lib/toast";
 import { useDocumentTitle } from "../../lib/use-document-title";
 import { PageHeader } from "../../components/page-header";
 import { PasswordInput } from "../../components/password-input";
-import { SensitiveInput } from "@cloudflare/kumo";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FormError } from "../../components/form-error";
 import {
@@ -75,8 +75,8 @@ function Settings() {
     { value: "account", label: "Account" },
     { value: "sites", label: "Sites" },
   ];
-  if (dashboard.apiKeys !== "off") tabs.push({ value: "keys", label: "API keys" });
-  else if (dashboard.connectedApps !== "off") tabs.push({ value: "keys", label: "Connected apps" });
+  if (dashboard.apiKeys !== "off" || dashboard.connectedApps !== "off")
+    tabs.push({ value: "keys", label: "Integrations" });
   // A section this deployment doesn't offer lands on Account.
   const { value: section, label } = tabs.find((tab) => tab.value === requested) ?? tabs[0];
   useDocumentTitle(`${label} · Settings`);
@@ -644,7 +644,7 @@ function AccessRow({
   action,
 }: {
   name: string;
-  badge: ReactNode;
+  badge?: ReactNode;
   details: ReactNode;
   action: ReactNode;
 }) {
@@ -653,7 +653,7 @@ function AccessRow({
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-2">
           <Text truncate>{name}</Text>
-          <div className="shrink-0">{badge}</div>
+          {badge && <div className="shrink-0">{badge}</div>}
         </div>
         <div className="flex flex-wrap gap-x-3 gap-y-1">{details}</div>
       </div>
@@ -666,10 +666,6 @@ function ApiKeysSection({ canWrite }: { canWrite: boolean }) {
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const [scope, setScope] = useState<ApiKey["scope"]>("stats");
-  const [creating, setCreating] = useState(false);
-  const [reveal, setReveal] = useState<{ name: string; key: string } | null>(null);
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
@@ -677,7 +673,7 @@ function ApiKeysSection({ canWrite }: { canWrite: boolean }) {
     void (async () => {
       try {
         const r = await dashboardApi.apiKeys();
-        if (!cancelled) setKeys(r.api_keys);
+        if (!cancelled) setKeys(r.api_keys.filter((key) => !key.revoked_at));
       } catch (e) {
         if (cancelled) return;
         if (e instanceof DashboardApiError && e.status === 403) setForbidden(true);
@@ -688,23 +684,6 @@ function ApiKeysSection({ canWrite }: { canWrite: boolean }) {
       cancelled = true;
     };
   }, [nonce]);
-
-  const submit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setCreating(true);
-    try {
-      const created = await dashboardApi.createApiKey(name.trim(), scope);
-      setReveal({ name: created.name, key: created.key });
-      setName("");
-      setScope("stats");
-      setNonce((n) => n + 1);
-      toast.success("API key created", shortName(created.name));
-    } catch (err) {
-      toast.error("Couldn't create the API key", err instanceof Error ? err.message : undefined);
-    } finally {
-      setCreating(false);
-    }
-  };
 
   const revoke = async (key: ApiKey) => {
     try {
@@ -717,15 +696,6 @@ function ApiKeysSection({ canWrite }: { canWrite: boolean }) {
     }
   };
 
-  const copy = async (key: string) => {
-    try {
-      await navigator.clipboard.writeText(key);
-      toast.success("API key copied");
-    } catch {
-      toast.error("Couldn't copy the key", "Select it and copy it manually.");
-    }
-  };
-
   return (
     <SettingsSection
       title="API keys"
@@ -734,35 +704,12 @@ function ApiKeysSection({ canWrite }: { canWrite: boolean }) {
           ? "Read-only keys can read your analytics, sites and goals. Full-access keys can also change them."
           : "Keys can read your analytics, sites and goals, but can't change them."
       }
+      footer={
+        keys && !forbidden ? (
+          <CreateApiKeyDialog canWrite={canWrite} onCreated={() => setNonce((n) => n + 1)} />
+        ) : undefined
+      }
     >
-      {reveal && (
-        <>
-          <Banner
-            variant="alert"
-            title="Copy this key now. You won't be able to see it again."
-            className="mb-4"
-          />
-          <div className="mb-4 flex items-end gap-2">
-            <div className="min-w-0 grow">
-              <SensitiveInput
-                label={`Key for ${shortName(reveal.name)}`}
-                value={reveal.key}
-                readOnly
-              />
-            </div>
-            <Button
-              variant="secondary"
-              aria-label="Copy API key"
-              onClick={() => void copy(reveal.key)}
-            >
-              <Copy size={16} />
-            </Button>
-            <Button variant="primary" onClick={() => setReveal(null)}>
-              Done
-            </Button>
-          </div>
-        </>
-      )}
       {forbidden ? (
         <Text variant="secondary" size="sm">
           This account can't manage API keys.
@@ -785,85 +732,186 @@ function ApiKeysSection({ canWrite }: { canWrite: boolean }) {
         />
       ) : keys === null ? (
         <Loader size="sm" aria-label="Loading API keys" />
+      ) : keys.length === 0 ? (
+        <Text variant="secondary" size="sm">
+          No API keys yet. Create one to use your analytics in scripts or coding agents.
+        </Text>
       ) : (
-        <>
-          {keys.length === 0 ? (
-            <Text variant="secondary" size="sm">
-              No API keys yet.
-            </Text>
-          ) : (
-            <ul className="flex flex-col gap-4">
-              {keys.map((key) => (
-                <AccessRow
-                  key={key.id}
-                  name={key.name}
-                  badge={
-                    <Badge variant={key.scope === "sites" ? "primary" : "secondary"}>
-                      {key.scope === "sites" ? "Full access" : "Read-only"}
-                    </Badge>
-                  }
-                  details={
-                    <>
-                      <code className="text-sm text-kumo-subtle">{key.prefix}…</code>
-                      <Text variant="secondary" size="sm">
-                        Created {new Date(key.created_at).toLocaleDateString()}
-                      </Text>
-                      <Text variant="secondary" size="sm">
-                        Last used{" "}
-                        {key.last_used_at
-                          ? new Date(key.last_used_at).toLocaleDateString()
-                          : "Never"}
-                      </Text>
-                    </>
-                  }
-                  action={
-                    key.revoked_at ? (
-                      <Badge variant="neutral">Revoked</Badge>
-                    ) : (
-                      <ConfirmDialog
-                        title={`Revoke ${shortName(key.name)}?`}
-                        description="Integrations using this key stop working immediately. This can't be undone."
-                        confirmLabel="Revoke key"
-                        variant="destructive"
-                        onConfirm={() => revoke(key)}
-                        trigger={
-                          <Button variant="secondary-destructive" size="sm">
-                            Revoke
-                          </Button>
-                        }
-                      />
-                    )
+        <ul className="flex flex-col gap-4">
+          {keys.map((key) => (
+            <AccessRow
+              key={key.id}
+              name={key.name}
+              badge={
+                canWrite ? (
+                  <Badge variant={key.scope === "sites" ? "primary" : "secondary"}>
+                    {key.scope === "sites" ? "Full access" : "Read-only"}
+                  </Badge>
+                ) : undefined
+              }
+              details={
+                <>
+                  <code className="text-sm text-kumo-subtle">{key.prefix}…</code>
+                  <Text variant="secondary" size="sm">
+                    Created {new Date(key.created_at).toLocaleDateString()}
+                  </Text>
+                  <Text variant="secondary" size="sm">
+                    {key.last_used_at
+                      ? `Last used ${new Date(key.last_used_at).toLocaleDateString()}`
+                      : "Never used"}
+                  </Text>
+                </>
+              }
+              action={
+                <ConfirmDialog
+                  title={`Revoke ${shortName(key.name)}?`}
+                  description="Integrations using this key stop working immediately. This can't be undone."
+                  confirmLabel="Revoke key"
+                  variant="destructive"
+                  onConfirm={() => revoke(key)}
+                  trigger={
+                    <Button variant="secondary-destructive" size="sm">
+                      Revoke
+                    </Button>
                   }
                 />
-              ))}
-            </ul>
-          )}
-          {!reveal && (
-            <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-wrap items-end gap-3">
-              <Input
-                label="Name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={64}
-                required
-                placeholder="e.g. Grafana"
-              />
-              {canWrite && (
-                <Select
-                  label="Access"
-                  value={scope}
-                  onValueChange={(v) => setScope(v ?? "stats")}
-                  items={{ stats: "Read-only", sites: "Full access" }}
-                />
-              )}
-              <Button variant="primary" type="submit" loading={creating} disabled={!name.trim()}>
-                <Plus size={16} /> Create key
-              </Button>
-            </form>
-          )}
-        </>
+              }
+            />
+          ))}
+        </ul>
       )}
     </SettingsSection>
+  );
+}
+
+/** Create-key dialog — name and optional access, then the one-time key reveal. */
+function CreateApiKeyDialog({ canWrite, onCreated }: { canWrite: boolean; onCreated: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState<ApiKey["scope"]>("stats");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [created, setCreated] = useState<string | null>(null);
+
+  const reset = (next: boolean) => {
+    if (pending && !next) return;
+    setOpen(next);
+    if (!next) {
+      setName("");
+      setScope("stats");
+      setError("");
+      setPending(false);
+      setCreated(null);
+    }
+  };
+
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setError("");
+    setPending(true);
+    try {
+      const { key } = await dashboardApi.createApiKey(name.trim(), scope);
+      setCreated(key);
+      onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't create the API key.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={reset} disablePointerDismissal={Boolean(created)}>
+      <Dialog.Trigger
+        render={
+          <Button variant="primary">
+            <Plus size={16} /> Create key
+          </Button>
+        }
+      />
+      <Dialog size="lg" className="p-6">
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <Dialog.Title className="min-w-0 break-words">
+            {created ? "API key created" : "Create an API key"}
+          </Dialog.Title>
+          <Dialog.Close
+            disabled={pending}
+            aria-label="Close"
+            render={(props) => (
+              <Button
+                {...props}
+                variant="ghost"
+                size="sm"
+                icon={<X size={16} />}
+                aria-label="Close"
+              />
+            )}
+          />
+        </div>
+        {created ? (
+          <>
+            <Dialog.Description>
+              Copy this key now. You won&apos;t be able to see it again.
+            </Dialog.Description>
+            <div className="mt-3">
+              <ClipboardText size="base" text={created} labels={{ copyAction: "Copy API key" }} />
+            </div>
+            <div className="mt-3">
+              <Text variant="secondary" size="sm">
+                Use it with the{" "}
+                <Link href="https://noomers.com/docs/api/" target="_blank" rel="noreferrer">
+                  API
+                </Link>{" "}
+                or{" "}
+                <Link
+                  href="https://noomers.com/docs/connect-agent/#coding-agents"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  a coding agent
+                </Link>
+                .
+              </Text>
+            </div>
+            <div className="mt-4 flex justify-end">
+              <Button variant="primary" onClick={() => reset(false)}>
+                Done
+              </Button>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+            <Dialog.Description>Name it after the tool that will use it.</Dialog.Description>
+            <Input
+              label="Name"
+              error={error || undefined}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              maxLength={64}
+              required
+              autoFocus
+              placeholder="e.g. Grafana"
+            />
+            {canWrite && (
+              <Select
+                label="Access"
+                value={scope}
+                onValueChange={(v) => setScope(v ?? "stats")}
+                items={{ stats: "Read-only", sites: "Full access" }}
+              />
+            )}
+            <div className="flex justify-end">
+              <Button variant="primary" type="submit" loading={pending} disabled={!name.trim()}>
+                Create key
+              </Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+    </Dialog.Root>
   );
 }
 

@@ -441,7 +441,7 @@ describe("owner isolation", () => {
     });
     expect(refusedWrite.status).toBe(401);
     await expect(refusedWrite.json()).resolves.toEqual({
-      error: "This API key is read-only. Use a full-access key from Settings → API keys.",
+      error: "This API key is read-only. Use a full-access key from Settings → Integrations.",
     });
     expect(
       (
