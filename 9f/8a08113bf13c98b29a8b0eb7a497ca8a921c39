@@ -1,0 +1,39 @@
+packages/tracker/global.d.ts
+  s_ac70ac42e038db::t_31eebc64822720 8
+packages/tracker/integration/07_accuracy/index.html
+  s_ac70ac42e038db::t_93121b53808ab6 1-37
+packages/tracker/integration/07_accuracy/index.spec.ts
+  s_ac70ac42e038db::t_9ee296525e5203 1-66
+packages/tracker/src/__tests__/index.spec.ts
+  s_ac70ac42e038db::t_b06b090f533c6c 134,145-146,148,151,153-156,158,161-163,165-171
+packages/tracker/src/__tests__/loader.test.ts
+  s_ac70ac42e038db::t_6a65fd34bc7d0f 54,142-194
+packages/tracker/src/lib/__tests__/track.spec.ts
+  s_ac70ac42e038db::t_39f2e990366952 552,556,577,583,586,590,612,618,621
+packages/tracker/src/lib/track.ts
+  s_ac70ac42e038db::t_a73ef848b927cd 25,27-29,107,194
+packages/tracker/src/shared/__tests__/request.test.ts
+  s_ac70ac42e038db::t_5fa2c1aee5437d 66-100,141-155
+packages/tracker/src/shared/request.ts
+  s_ac70ac42e038db::t_100dddeb63844a 54-62
+packages/tracker/src/shared/types.ts
+  s_ac70ac42e038db::t_cb422bb5f95260 18
+packages/tracker/src/tracker.ts
+  s_ac70ac42e038db::t_5481574e617c0f 36,38,58-61,70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9f8a08113bf13c98b29a8b0eb7a497ca8a921c39",
+  "prompts": {},
+  "sessions": {
+    "s_ac70ac42e038db": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "orchid-radio",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
