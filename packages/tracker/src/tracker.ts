@@ -33,9 +33,9 @@ function track(name: string, opts?: TrackEventOpts): void {
     noomers.trackEvent(name, opts).catch(warn);
 }
 
-function exposeGlobal() {
+function exposeGlobal(siteId: string) {
     pending = Array.isArray(window.noomers?.q) ? [...window.noomers.q] : [];
-    window.noomers = { track };
+    window.noomers = { track, siteId };
     // autoTrackPageviews fires from a setTimeout(0) in the Client constructor;
     // draining in a later timeout keeps the pageview ahead of queued events.
     setTimeout(() => {
@@ -55,6 +55,10 @@ function init() {
     const { siteId, reportOnLocalhost, reporterUrl, outboundLinks, debug } =
         config;
 
+    // A second copy of this script has its own module state, so the global is
+    // the only place to see that this site is already tracked.
+    if (window.noomers?.siteId === siteId) return;
+
     noomers.init({
         siteId,
         reportOnLocalhost,
@@ -63,7 +67,7 @@ function init() {
         autoTrackPageviews: true,
         autoTrackOutboundLinks: outboundLinks,
     });
-    exposeGlobal();
+    exposeGlobal(siteId);
 }
 
 (function () {

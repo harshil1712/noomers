@@ -45,9 +45,6 @@ describe("trackPageview", () => {
             writable: true,
             value: "",
         });
-
-        // Mock document.querySelector for canonical URL
-        vi.spyOn(document, "querySelector").mockReturnValue(null);
     });
 
     afterEach(() => {
@@ -552,11 +549,11 @@ describe("trackPageview", () => {
             expect(callArgs).not.toHaveProperty("uco");
         });
 
-        test("should read UTM params from the page URL when a canonical link is present (pageview)", async () => {
+        test("should report the real page path and read UTM params from the page URL when a canonical link is present (pageview)", async () => {
             const link = document.createElement("link");
             link.rel = "canonical";
             link.href = "https://harshil.dev/blog/post";
-            vi.spyOn(document, "querySelector").mockReturnValue(link);
+            document.head.appendChild(link);
 
             Object.defineProperty(window, "location", {
                 writable: true,
@@ -577,19 +574,20 @@ describe("trackPageview", () => {
 
             expect(makeRequestMock).toHaveBeenCalledTimes(1);
             const callArgs = makeRequestMock.mock.calls[0][1];
-            expect(callArgs).toHaveProperty("p", "/blog/post");
+            expect(callArgs).toHaveProperty("p", "/real-path");
             expect(callArgs).toHaveProperty("us", "a");
             expect(callArgs).toHaveProperty("um", "b");
             expect(callArgs).toHaveProperty("uc", "c");
             expect(callArgs).toHaveProperty("ut", "d");
             expect(callArgs).toHaveProperty("uco", "e");
+            link.remove();
         });
 
-        test("should read UTM params from the page URL when a canonical link is present (event)", async () => {
+        test("should report the real page path and read UTM params from the page URL when a canonical link is present (event)", async () => {
             const link = document.createElement("link");
             link.rel = "canonical";
             link.href = "https://harshil.dev/blog/post";
-            vi.spyOn(document, "querySelector").mockReturnValue(link);
+            document.head.appendChild(link);
 
             Object.defineProperty(window, "location", {
                 writable: true,
@@ -611,20 +609,16 @@ describe("trackPageview", () => {
             expect(makeRequestMock).toHaveBeenCalledTimes(1);
             const callArgs = makeRequestMock.mock.calls[0][1];
             expect(callArgs).toHaveProperty("en", "Signup");
-            expect(callArgs).toHaveProperty("p", "/blog/post");
+            expect(callArgs).toHaveProperty("p", "/real-path");
             expect(callArgs).toHaveProperty("us", "a");
             expect(callArgs).toHaveProperty("um", "b");
             expect(callArgs).toHaveProperty("uc", "c");
             expect(callArgs).toHaveProperty("ut", "d");
             expect(callArgs).toHaveProperty("uco", "e");
+            link.remove();
         });
 
-        test("should prefer opts.url UTM params over the page URL when a canonical link is present", async () => {
-            const link = document.createElement("link");
-            link.rel = "canonical";
-            link.href = "https://harshil.dev/blog/post";
-            vi.spyOn(document, "querySelector").mockReturnValue(link);
-
+        test("should prefer opts.url UTM params over the page URL", async () => {
             Object.defineProperty(window, "location", {
                 writable: true,
                 value: {
@@ -865,7 +859,6 @@ describe("pending pageview on unload", () => {
         } as never);
         vi.spyOn(requestModule, "makeRequest").mockImplementation(makeRequestMock);
         makeRequestMock.mockReset();
-        vi.spyOn(document, "querySelector").mockReturnValue(null);
         Object.defineProperty(window, "location", {
             writable: true,
             value: {
@@ -1052,7 +1045,6 @@ describe("pageview ordering", () => {
             configurable: true,
             value: "visible",
         });
-        vi.spyOn(document, "querySelector").mockReturnValue(null);
     });
 
     afterEach(() => {

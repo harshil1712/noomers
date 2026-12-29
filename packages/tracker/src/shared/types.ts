@@ -15,7 +15,7 @@ export type CollectRequestParams = {
     [key: string]: string | undefined; // Allow additional string properties
 } & UtmParams;
 
-export type EventProperty = string | number | boolean;
+export type EventProperty = string | number | boolean | null | undefined;
 export type EventProperties = Record<string, EventProperty>;
 
 export type EventRevenue = {

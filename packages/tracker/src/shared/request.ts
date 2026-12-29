@@ -8,10 +8,15 @@ import { queryParamStringify } from "./utils";
 
 const MAX_EVENT_PROPERTIES_LENGTH = 2048;
 
-function serializeEventProperties(props: EventProperties): string {
+function serializeEventProperties(props: EventProperties): string | undefined {
+    const entries = Object.entries(props).filter(
+        ([, value]) => value !== null && value !== undefined,
+    );
+    if (entries.length === 0) return undefined;
+
     if (
-        Object.values(props).some(
-            (value) =>
+        entries.some(
+            ([, value]) =>
                 !["string", "number", "boolean"].includes(typeof value) ||
                 (typeof value === "number" && !Number.isFinite(value)),
         )
@@ -21,7 +26,7 @@ function serializeEventProperties(props: EventProperties): string {
         );
     }
 
-    const serialized = JSON.stringify(props);
+    const serialized = JSON.stringify(Object.fromEntries(entries));
     if (serialized.length > MAX_EVENT_PROPERTIES_LENGTH) {
         throw new Error("Event properties must not exceed 2048 characters.");
     }
@@ -51,9 +56,8 @@ export function buildCollectRequestParams(
 
     if (event) {
         params.en = event.name;
-        if (event.props && Object.keys(event.props).length > 0) {
-            params.ep = serializeEventProperties(event.props);
-        }
+        const ep = event.props && serializeEventProperties(event.props);
+        if (ep) params.ep = ep;
         if (event.revenue) {
             params.ra = String(event.revenue.amount);
             params.rc = event.revenue.currency.toUpperCase();
