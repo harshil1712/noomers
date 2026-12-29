@@ -1,0 +1,39 @@
+packages/tracker/integration/03_pushState/index.spec.ts
+  s_311099e81815c4::t_53f63a10dabfa7 25,45,65,78-80
+packages/tracker/integration/05_engagementLifecycle/index.spec.ts
+  s_311099e81815c4::t_287d5294c1da64 15
+packages/tracker/integration/06_scrollDepth/index.spec.ts
+  s_311099e81815c4::t_cb6b684662fda0 16
+packages/tracker/src/lib/__tests__/track.spec.ts
+  s_311099e81815c4::t_e429bff851b85e 950,957-959,961,963
+packages/tracker/src/lib/instrument.ts
+  s_ac70ac42e038db::t_77b3b113afa9d8 2
+packages/tracker/src/lib/request.ts
+  s_ac70ac42e038db::t_73ee7c30db579b 1
+packages/tracker/src/lib/track.ts
+  s_ac70ac42e038db::t_81ad4655691bdc 3,134-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5d46c3224895c8728582405ffdfc7bf47fbd9844",
+  "prompts": {},
+  "sessions": {
+    "s_311099e81815c4": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "innovative-driver",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    },
+    "s_ac70ac42e038db": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "orchid-radio",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
