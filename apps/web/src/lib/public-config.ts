@@ -18,7 +18,7 @@ const dashboardSchema = z.object({
   siteCreationEnabled: z.boolean(),
   siteDeletionEnabled: z.boolean(),
   accountDeletionEnabled: z.boolean(),
-  apiKeysEnabled: z.boolean(),
+  apiKeys: z.enum(["off", "read", "write"]),
   connectedApps: z.enum(["off", "read", "write"]),
   siteIconsEnabled: z.boolean(),
   // One bad link must not disable the rest of the dashboard flags.
@@ -46,7 +46,7 @@ const DEFAULTS: PublicConfig = {
     siteCreationEnabled: false,
     siteDeletionEnabled: false,
     accountDeletionEnabled: false,
-    apiKeysEnabled: false,
+    apiKeys: "off",
     connectedApps: "off",
     siteIconsEnabled: false,
   },

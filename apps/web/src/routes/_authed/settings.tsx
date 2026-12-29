@@ -75,7 +75,7 @@ function Settings() {
     { value: "account", label: "Account" },
     { value: "sites", label: "Sites" },
   ];
-  if (dashboard.apiKeysEnabled) tabs.push({ value: "keys", label: "API keys" });
+  if (dashboard.apiKeys !== "off") tabs.push({ value: "keys", label: "API keys" });
   else if (dashboard.connectedApps !== "off") tabs.push({ value: "keys", label: "Connected apps" });
   // A section this deployment doesn't offer lands on Account.
   const { value: section, label } = tabs.find((tab) => tab.value === requested) ?? tabs[0];
@@ -98,7 +98,9 @@ function Settings() {
         <SitesSettings />
       ) : section === "keys" ? (
         <>
-          {dashboard.apiKeysEnabled && <ApiKeysSection />}
+          {dashboard.apiKeys !== "off" && (
+            <ApiKeysSection canWrite={dashboard.apiKeys === "write"} />
+          )}
           {dashboard.connectedApps !== "off" && <ConnectedAppsSection />}
         </>
       ) : (
@@ -660,7 +662,7 @@ function AccessRow({
   );
 }
 
-function ApiKeysSection() {
+function ApiKeysSection({ canWrite }: { canWrite: boolean }) {
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -727,7 +729,11 @@ function ApiKeysSection() {
   return (
     <SettingsSection
       title="API keys"
-      description="Read-only keys can read your analytics, sites and goals. Full-access keys can also change them."
+      description={
+        canWrite
+          ? "Read-only keys can read your analytics, sites and goals. Full-access keys can also change them."
+          : "Keys can read your analytics, sites and goals, but can't change them."
+      }
     >
       {reveal && (
         <>
@@ -842,12 +848,14 @@ function ApiKeysSection() {
                 required
                 placeholder="e.g. Grafana"
               />
-              <Select
-                label="Access"
-                value={scope}
-                onValueChange={(v) => setScope(v ?? "stats")}
-                items={{ stats: "Read-only", sites: "Full access" }}
-              />
+              {canWrite && (
+                <Select
+                  label="Access"
+                  value={scope}
+                  onValueChange={(v) => setScope(v ?? "stats")}
+                  items={{ stats: "Read-only", sites: "Full access" }}
+                />
+              )}
               <Button variant="primary" type="submit" loading={creating} disabled={!name.trim()}>
                 <Plus size={16} /> Create key
               </Button>

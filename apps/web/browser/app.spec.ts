@@ -402,6 +402,38 @@ test("settings validates credentials and creates and revokes a key", async ({ pa
   await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
 });
 
+test("read-only settings create only stats-scoped keys", async ({ page }) => {
+  await serveApp(page, true, { ...defaultDashboard, apiKeys: "read" });
+  let posted: unknown;
+  await page.route(
+    (url) => url.pathname.startsWith("/api/dashboard/api-keys"),
+    (route) => {
+      if (route.request().method() === "POST") {
+        posted = route.request().postDataJSON();
+        return route.fulfill({
+          json: {
+            id: "fixture",
+            name: "Reporting",
+            prefix: "test",
+            scope: "stats",
+            created_at: 1,
+            last_used_at: null,
+            key: "fixture-only",
+          },
+        });
+      }
+      return route.fulfill({ json: { api_keys: [] } });
+    },
+  );
+  await page.goto("/settings?section=keys");
+  await expect(page.getByRole("combobox", { name: "Access" })).toHaveCount(0);
+  await expect(page.getByText("Full access")).toHaveCount(0);
+  await page.getByPlaceholder("e.g. Grafana").fill("Reporting");
+  await page.getByRole("button", { name: "Create key" }).click();
+  await expect(page.getByRole("button", { name: "Copy API key" })).toBeVisible();
+  expect(posted).toEqual({ name: "Reporting", scope: "stats" });
+});
+
 test("a user can find a lower-ranked page, filter the dashboard and return", async ({ page }) => {
   await serveApp(page, true);
   const paths = Array.from({ length: 13 }, (_, i) => [`/guides/article-${i + 1}`, 40 - i, 60 - i]);
@@ -581,7 +613,7 @@ const hostedDashboard: DashboardOptions = {
   siteCreationEnabled: false,
   siteDeletionEnabled: false,
   accountDeletionEnabled: false,
-  apiKeysEnabled: false,
+  apiKeys: "off",
   connectedApps: "read",
   siteIconsEnabled: false,
   accountLink: { label: "Manage account", path: "/account/manage" },

@@ -16,7 +16,8 @@ export type DashboardOptions = {
   siteCreationEnabled: boolean;
   siteDeletionEnabled: boolean;
   accountDeletionEnabled: boolean;
-  apiKeysEnabled: boolean;
+  /** Which keys Settings can create; "off" hides the section. */
+  apiKeys: "off" | "read" | "write";
   /** Which access the consent page offers; "off" hides the settings section. */
   connectedApps: "off" | "read" | "write";
   siteIconsEnabled: boolean;
@@ -30,7 +31,7 @@ export const defaultDashboard: DashboardOptions = {
   siteCreationEnabled: true,
   siteDeletionEnabled: true,
   accountDeletionEnabled: true,
-  apiKeysEnabled: true,
+  apiKeys: "write",
   connectedApps: "write",
   siteIconsEnabled: true,
 };

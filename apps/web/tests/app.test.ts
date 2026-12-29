@@ -143,7 +143,7 @@ describe("worker", () => {
       siteCreationEnabled: false,
       siteDeletionEnabled: false,
       accountDeletionEnabled: false,
-      apiKeysEnabled: false,
+      apiKeys: "read",
       connectedApps: "read",
       siteIconsEnabled: false,
     };
