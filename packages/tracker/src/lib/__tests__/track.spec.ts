@@ -14,13 +14,6 @@ describe("trackPageview", () => {
             makeRequestMock,
         );
 
-        // Mock the checkCacheStatus function to return a default response
-        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(() => {
-            return Promise.resolve({
-                ht: 1, // First hit (new visit)
-            });
-        });
-
         // Reset mocks between tests
         makeRequestMock.mockReset();
 
@@ -77,7 +70,6 @@ describe("trackPageview", () => {
                 h: "http://localhost",
                 r: "",
                 sid: "test-site",
-                ht: "1", // First hit (new visit)
             }),
         );
     });
@@ -405,7 +397,6 @@ describe("trackPageview", () => {
                     h: "http://localhost",
                     r: "google",
                     sid: "test-site",
-                    ht: "1",
                     us: "google",
                     um: "cpc",
                     uc: "summer_sale",
@@ -468,7 +459,6 @@ describe("trackPageview", () => {
             expect(callArgs).toHaveProperty("h", "http://localhost");
             expect(callArgs).toHaveProperty("r", "");
             expect(callArgs).toHaveProperty("sid", "test-site");
-            expect(callArgs).toHaveProperty("ht", "1");
             expect(callArgs).not.toHaveProperty("us");
             expect(callArgs).not.toHaveProperty("um");
             expect(callArgs).not.toHaveProperty("uc");
@@ -846,97 +836,6 @@ describe("trackPageview", () => {
     });
 });
 
-describe("pending pageview on unload", () => {
-    const makeRequestMock = vi.fn();
-    let client: Client;
-
-    beforeEach(() => {
-        client = new Client({
-            siteId: "example.com",
-            reporterUrl: "https://a.test/collect",
-            auto: false,
-            reportOnLocalhost: true,
-        } as never);
-        vi.spyOn(requestModule, "makeRequest").mockImplementation(makeRequestMock);
-        makeRequestMock.mockReset();
-        Object.defineProperty(window, "location", {
-            writable: true,
-            value: {
-                pathname: "/test-path",
-                search: "",
-                host: "example.com",
-                hostname: "example.com",
-            },
-        });
-        Object.defineProperty(document, "referrer", { writable: true, value: "" });
-    });
-
-    afterEach(async () => {
-        const { flushPendingPageview } = await import("../track");
-        flushPendingPageview();
-        makeRequestMock.mockReset();
-    });
-
-    test("cache resolves first → one pageview with returned ht", async () => {
-        vi.spyOn(requestModule, "checkCacheStatus").mockResolvedValue({ ht: 2 } as never);
-        const { flushPendingPageview } = await import("../track");
-        await trackPageview(client);
-        expect(makeRequestMock).toHaveBeenCalledTimes(1);
-        flushPendingPageview();
-        expect(makeRequestMock).toHaveBeenCalledTimes(1);
-    });
-
-    test("flush while /cache pending → sends ht=1 once, not again on resolve", async () => {
-        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(
-            () => new Promise(() => {}) as never,
-        );
-        const { flushPendingPageview } = await import("../track");
-        const p = trackPageview(client);
-        await Promise.resolve();
-        flushPendingPageview();
-        expect(makeRequestMock).toHaveBeenCalledTimes(1);
-        expect(makeRequestMock.mock.calls[0][1]).toMatchObject({ ht: "1" });
-        // Pending was cleared — a later resolve sends nothing more.
-        flushPendingPageview();
-        expect(makeRequestMock).toHaveBeenCalledTimes(1);
-        void p;
-    });
-
-    test("pagehide issues the pageview fetch before the engagement request", async () => {
-        const { instrumentEngagementLifecycle } = await import("../instrument");
-        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(
-            () => new Promise(() => {}) as never,
-        );
-        const lifecycleMock = vi.fn();
-        vi.spyOn(requestModule, "sendLifecycleRequest").mockImplementation(
-            lifecycleMock as typeof requestModule.sendLifecycleRequest,
-        );
-        instrumentEngagementLifecycle(client);
-        void trackPageview(client);
-        await Promise.resolve();
-        window.dispatchEvent(new Event("pagehide"));
-        expect(makeRequestMock).toHaveBeenCalled();
-        expect(
-            makeRequestMock.mock.invocationCallOrder[0],
-        ).toBeLessThan(lifecycleMock.mock.invocationCallOrder[0] ?? Infinity);
-    });
-
-    test("second trackPageview flushes the first, then sends its own", async () => {
-        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(
-            () => new Promise(() => {}) as never,
-        );
-        const p1 = trackPageview(client);
-        await Promise.resolve();
-        const p2 = trackPageview(client);
-        await Promise.resolve();
-        const { flushPendingPageview } = await import("../track");
-        flushPendingPageview();
-        expect(makeRequestMock).toHaveBeenCalledTimes(2);
-        void p1;
-        void p2;
-    });
-});
-
 describe("debug skip logging", () => {
     const makeRequestMock = vi.fn();
 
@@ -944,9 +843,6 @@ describe("debug skip logging", () => {
         vi.spyOn(requestModule, "makeRequest").mockImplementation(
             makeRequestMock,
         );
-        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(() => {
-            return Promise.resolve({ ht: 1 });
-        });
         makeRequestMock.mockReset();
         Object.defineProperty(document, "visibilityState", {
             writable: true,
@@ -1051,34 +947,19 @@ describe("pageview ordering", () => {
         vi.restoreAllMocks();
     });
 
-    test("an event tracked while /cache is pending flushes the pageview first, exactly once", async () => {
-        let resolveCache: (value: { ht: number }) => void = () => {};
-        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(
-            () =>
-                new Promise((resolve) => {
-                    resolveCache = resolve;
-                }),
-        );
+    test("sends the pageview immediately, before an event tracked right after it", () => {
         const client = new Client({
             siteId: "test-site",
             reporterUrl: "https://example.com/collect",
             autoTrackPageviews: false,
         });
 
-        const pageviewPromise = trackPageview(client);
-        await trackEvent(client, "signup");
+        void trackPageview(client);
+        expect(makeRequestMock).toHaveBeenCalledTimes(1);
+        expect(makeRequestMock.mock.calls[0][1]).not.toHaveProperty("en");
 
-        // event flush sent the pending pageview with the fallback hit type
+        void trackEvent(client, "signup");
         expect(makeRequestMock).toHaveBeenCalledTimes(2);
-        const first = makeRequestMock.mock.calls[0][1] as Record<string, string>;
-        expect(first.en).toBeUndefined();
-        expect(first.ht).toBe("1");
-        const second = makeRequestMock.mock.calls[1][1] as Record<string, string>;
-        expect(second.en).toBe("signup");
-
-        // when /cache resolves later, the pageview must not be sent again
-        resolveCache({ ht: 2 });
-        await pageviewPromise;
-        expect(makeRequestMock).toHaveBeenCalledTimes(2);
+        expect(makeRequestMock.mock.calls[1][1]).toHaveProperty("en", "signup");
     });
 });

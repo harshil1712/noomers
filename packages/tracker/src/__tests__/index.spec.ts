@@ -1,7 +1,6 @@
 import { describe, test, expect, beforeAll, afterEach, vi } from "vite-plus/test";
 
 import * as noomers from "../index";
-import * as requestModule from "../lib/request";
 import { Client } from "~/lib/client";
 
 describe("api", () => {
@@ -14,13 +13,6 @@ describe("api", () => {
                 return Promise.resolve(new Response());
             }),
         );
-
-        // Mock the checkCacheStatus function to return a default response
-        vi.spyOn(requestModule, "checkCacheStatus").mockImplementation(() => {
-            return Promise.resolve({
-                ht: 1, // First hit (new visit)
-            });
-        });
     });
 
     afterEach(() => {
@@ -98,7 +90,6 @@ describe("api", () => {
             expect(searchParams.get("h")).toBe("http://localhost");
             expect(searchParams.get("p")).toBe("/"); // default path when running test w/ jsdom
             expect(searchParams.get("r")).toBe("");
-            expect(searchParams.get("ht")).toBe("1"); // First hit (new visit)
         });
 
         test("records a pageview for the given url and referrer", async () => {
@@ -126,7 +117,6 @@ describe("api", () => {
             expect(searchParams.get("h")).toBe("https://example.com");
             expect(searchParams.get("p")).toBe("/foo");
             expect(searchParams.get("r")).toBe("https://referrer.com/");
-            expect(searchParams.get("ht")).toBe("1"); // First hit (new visit)
         });
     });
 

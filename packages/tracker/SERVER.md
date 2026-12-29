@@ -118,8 +118,6 @@ await noomers.trackEvent("Purchase", {
 The server module:
 
 - ✅ Does not include DOM-dependent features (auto-tracking, browser instrumentation)
-- ✅ Uses fetch API instead of XMLHttpRequest (compatible with Node.js 18+)
-- ✅ Does not perform cache status checks
 - ✅ Requires explicit URL and hostname parameters
 - ✅ Always reports hit type as "1" (new visit) since there's no browser session tracking
 - ✅ Is fire-and-forget - tracking errors won't throw exceptions

@@ -13,7 +13,7 @@ test("includes scroll depth with correct prior-page attribution", async ({
 
     await page.goto("http://localhost:3004/06_scrollDepth/");
 
-    // Wait for the initial pageview (and any cache request) to be observed.
+    // Wait for the initial pageview to be observed.
     await expect.poll(
         () => collectRequests.filter((request) => request.method() === "GET")
             .length,

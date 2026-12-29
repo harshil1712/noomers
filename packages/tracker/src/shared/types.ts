@@ -48,7 +48,3 @@ export type BaseClientConfig = {
     reportOnLocalhost?: boolean;
     debug?: boolean;
 };
-
-export type CacheResponse = {
-    ht: number; // Number of hits in the current session (hit type)
-};

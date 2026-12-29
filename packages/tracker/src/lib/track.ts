@@ -1,6 +1,6 @@
 import type { Client } from "./client";
 import { instrumentHistoryBuiltIns } from "./instrument";
-import { makeRequest, checkCacheStatus } from "./request";
+import { makeRequest } from "./request";
 import { startEngagement } from "./engagement";
 import {
     getHostnameAndPath,
@@ -131,48 +131,14 @@ export async function trackPageview(
     // first so attribution stays with the page where the time was spent.
     startEngagement(client, hostname, path, referrer);
 
-    let hitType: string | undefined;
-
-    const sendPageview = (ht: string | undefined) => {
-        const requestParams = buildCollectRequestParams(
-            client.siteId,
-            hostname,
-            path,
-            referrer,
-            utmParams,
-            ht,
-        );
-        send(client, requestParams, "pageview");
-    };
-
-    // If the page unloads while /cache is pending, flushPendingPageview sends
-    // with the "1" fallback; otherwise the resolved ht is used. Either way the
-    // pageview is sent exactly once.
-    flushPendingPageview();
-    pendingPageview = sendPageview;
-    try {
-        const cacheStatus = await checkCacheStatus(
-            client.reporterUrl,
-            client.siteId,
-        );
-        hitType = cacheStatus.ht.toString();
-    } catch {
-        // If cache check fails, we proceed without hit count data
-        // The collect endpoint will handle the missing parameters
-    }
-
-    if (pendingPageview === sendPageview) {
-        pendingPageview = undefined;
-        sendPageview(hitType);
-    }
-}
-
-let pendingPageview: ((ht?: string) => void) | undefined;
-
-export function flushPendingPageview() {
-    const send = pendingPageview;
-    pendingPageview = undefined;
-    send?.("1");
+    const requestParams = buildCollectRequestParams(
+        client.siteId,
+        hostname,
+        path,
+        referrer,
+        utmParams,
+    );
+    send(client, requestParams, "pageview");
 }
 
 export async function trackEvent(
@@ -212,8 +178,5 @@ export async function trackEvent(
         },
     );
 
-    // Events must not overtake their own pageview: trackPageview holds its
-    // send until /cache resolves, so flush it first (with the "1" fallback).
-    flushPendingPageview();
     send(client, requestParams, eventName);
 }
