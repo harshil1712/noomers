@@ -19,7 +19,7 @@ export async function checkApiRateLimit(env: Env, ownerId: string): Promise<Resp
  *
  * `scope "stats"` (Read-only in the UI) gates reads across /api/v1; `scope
  * "sites"` (Full access) gates writes too. A dashboard-managed `nmr_` key with
- * scope "sites" also satisfies "stats". Keys are created in Settings → API keys.
+ * scope "sites" also satisfies "stats". Keys are created in Settings → Integrations.
  */
 export async function requireAPIKey(
   request: Request,
@@ -37,7 +37,7 @@ export async function requireAPIKey(
   if (row.scope !== "sites" && row.scope !== scope) {
     return Response.json(
       {
-        error: "This API key is read-only. Use a full-access key from Settings → API keys.",
+        error: "This API key is read-only. Use a full-access key from Settings → Integrations.",
       },
       { status: 401 },
     );

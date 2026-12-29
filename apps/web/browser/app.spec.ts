@@ -392,14 +392,75 @@ test("settings validates credentials and creates and revokes a key", async ({ pa
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(current).toBeFocused();
   await expect(page.getByText("That password isn't right.")).toBeVisible();
-  await page.getByRole("tab", { name: "API keys" }).click();
-  await page.getByPlaceholder("e.g. Grafana").fill("Reporting");
+  await page.getByRole("tab", { name: "Integrations" }).click();
   await page.getByRole("button", { name: "Create key" }).click();
-  await expect(page.getByRole("button", { name: "Copy API key" })).toBeVisible();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByPlaceholder("e.g. Grafana").fill("Reporting");
+  await dialog.getByRole("button", { name: "Create key" }).click();
+  await expect(dialog.getByRole("button", { name: "Copy API key" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Revoke", exact: true }).click();
   await page.getByRole("button", { name: "Revoke key", exact: true }).click();
-  await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(page.getByText("No API keys yet", { exact: false })).toBeVisible();
+});
+
+test("read-only settings create only stats-scoped keys", async ({ page }) => {
+  await serveApp(page, true, { ...defaultDashboard, apiKeys: "read" });
+  const fullKey = "nmr_a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d";
+  const listed = {
+    id: "listed",
+    name: "Grafana",
+    prefix: "nmr_2f8a",
+    scope: "stats",
+    created_at: 1,
+    last_used_at: null,
+    revoked_at: null,
+  };
+  let posted: unknown;
+  let created = false;
+  await page.route(
+    (url) => url.pathname.startsWith("/api/dashboard/api-keys"),
+    (route) => {
+      if (route.request().method() === "POST") {
+        posted = route.request().postDataJSON();
+        created = true;
+        return route.fulfill({
+          json: {
+            id: "fixture",
+            name: "Reporting",
+            prefix: "nmr_test",
+            scope: "stats",
+            created_at: 1,
+            last_used_at: null,
+            key: fullKey,
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          api_keys: created
+            ? [listed, { ...listed, id: "fixture", name: "Reporting", prefix: "nmr_test" }]
+            : [listed],
+        },
+      });
+    },
+  );
+  await page.goto("/settings?section=keys");
+  await expect(page.getByText("Grafana")).toBeVisible();
+  await expect(page.getByText("Read-only")).toHaveCount(0);
+  await page.getByRole("button", { name: "Create key" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("combobox", { name: "Access" })).toHaveCount(0);
+  await expect(dialog.getByText("Full access")).toHaveCount(0);
+  await dialog.getByPlaceholder("e.g. Grafana").fill("Reporting");
+  await dialog.getByRole("button", { name: "Create key" }).click();
+  await expect(dialog.getByRole("button", { name: "Copy API key" })).toBeVisible();
+  await expect(dialog.getByText(fullKey)).toBeVisible();
+  expect(posted).toEqual({ name: "Reporting", scope: "stats" });
+  await page.mouse.click(10, 10);
+  await expect(dialog.getByText(fullKey)).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByText(fullKey)).toHaveCount(0);
 });
 
 test("a user can find a lower-ranked page, filter the dashboard and return", async ({ page }) => {
@@ -581,7 +642,7 @@ const hostedDashboard: DashboardOptions = {
   siteCreationEnabled: false,
   siteDeletionEnabled: false,
   accountDeletionEnabled: false,
-  apiKeysEnabled: false,
+  apiKeys: "off",
   connectedApps: "read",
   siteIconsEnabled: false,
   accountLink: { label: "Manage account", path: "/account/manage" },
@@ -702,11 +763,11 @@ test("hosted: settings shows Connected apps instead of keys; destructive control
   await expect(page.getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true");
   await page.goto("/settings?section=keys");
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Integrations" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  await expect(page).toHaveTitle("Connected apps · Settings · noomers");
+  await expect(page).toHaveTitle("Integrations · Settings · noomers");
   await expect(page.getByRole("tab", { name: "API keys" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Delete account" })).toHaveCount(0);
   // Profile stays on Account; reporting timezone stays on Sites.
@@ -783,7 +844,7 @@ test("hosted: settings Connected apps tab lists apps and the /mcp address", asyn
     }),
   );
   await page.goto("/settings?section=keys");
-  await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Integrations" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -1063,7 +1124,7 @@ test("settings shows and revokes connected apps, hiding them when unsupported", 
     });
   });
   await page.goto("/settings");
-  await page.getByRole("tab", { name: "API keys" }).click();
+  await page.getByRole("tab", { name: "Integrations" }).click();
   await expect(page.getByText("Connected apps")).toBeVisible();
   await expect(
     page.getByText("To connect an assistant, paste this address into its connector settings."),
@@ -1078,7 +1139,7 @@ test("settings shows and revokes connected apps, hiding them when unsupported", 
 
   supported = false;
   await page.reload();
-  await page.getByRole("tab", { name: "API keys" }).click();
+  await page.getByRole("tab", { name: "Integrations" }).click();
   await expect(page.getByRole("heading", { name: "API keys" })).toBeVisible();
   await expect(page.getByText("Connected apps")).toHaveCount(0);
 });
@@ -1088,14 +1149,14 @@ test("a directly opened settings section stays selected after back navigation", 
 }) => {
   await serveApp(page, true);
   await page.goto("/settings?section=keys");
-  await expect(page.getByRole("tab", { name: "API keys" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Integrations" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
   await page.getByRole("tab", { name: "Sites" }).click();
   await expect(page.getByRole("tab", { name: "Sites" })).toHaveAttribute("aria-selected", "true");
   await page.goBack();
-  await expect(page.getByRole("tab", { name: "API keys" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Integrations" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
