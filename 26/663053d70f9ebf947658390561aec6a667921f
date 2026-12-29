@@ -1,0 +1,19 @@
+packages/tracker/src/lib/__tests__/track.spec.ts
+  s_ac70ac42e038db::t_7dd5d6af9ecbc5 228-243
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "26663053d70f9ebf947658390561aec6a667921f",
+  "prompts": {},
+  "sessions": {
+    "s_ac70ac42e038db": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "orchid-radio",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
