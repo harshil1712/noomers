@@ -11,6 +11,7 @@ import {
   Dialog,
   Empty,
   Grid,
+  Link,
   Pagination,
   Select,
   Surface,
@@ -373,6 +374,26 @@ function Dashboard() {
                       lang="js"
                     />
                   </div>
+                  <Text variant="secondary" size="sm" DANGEROUS_className="mt-2 block">
+                    To see revenue totals, add a goal for the event with the same currency. If an
+                    event can fire while the page loads, add the{" "}
+                    <Link
+                      href="https://noomers.com/docs/tracker/#custom-events"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      event queue
+                    </Link>{" "}
+                    above the script. You can also{" "}
+                    <Link
+                      href="https://noomers.com/docs/tracker/#use-a-coding-agent"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      add events with a coding agent
+                    </Link>
+                    .
+                  </Text>
                   <Text variant="secondary" size="sm" DANGEROUS_className="mt-4 block">
                     Visits from localhost aren&apos;t counted. If nothing shows up in Realtime, add
                     data-debug to the script tag and check your browser console.
