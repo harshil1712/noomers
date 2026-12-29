@@ -1,0 +1,34 @@
+apps/web/tests/app.test.ts
+  s_311099e81815c4::t_fdb19f8af2671c 146
+apps/web/src/lib/public-config.ts
+  s_311099e81815c4::t_c25a0e0db8b4f8 49
+  s_311099e81815c4::t_7db40ef504fe68 21
+apps/web/src/config.ts
+  s_311099e81815c4::t_0e9c2d8e27b3f5 19-20
+  s_311099e81815c4::t_d18b9eb0555295 34
+apps/web/src/routes/_authed/settings.tsx
+  s_311099e81815c4::t_8085e317fd7596 101-103
+  s_311099e81815c4::t_48ea3ae46886d5 78
+  s_311099e81815c4::t_96532c00932d52 851-858
+  s_311099e81815c4::t_c62bc3652a465d 665
+  s_311099e81815c4::t_2f2709c5d21707 732-736
+apps/web/browser/app.spec.ts
+  s_311099e81815c4::t_1bfa12f785068f 405-436
+  s_311099e81815c4::t_1ddfbf17452398 616
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d21dbc49ac73d917ec821aa439a151459422280a",
+  "prompts": {},
+  "sessions": {
+    "s_311099e81815c4": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "innovative-driver",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
