@@ -1,0 +1,23 @@
+packages/tracker/src/__tests__/index.spec.ts
+  s_ac70ac42e038db::t_2e618997dcf91f 165-166
+packages/tracker/src/shared/__tests__/request.test.ts
+  s_ac70ac42e038db::t_e670ace3d434d1 126-131,142,145
+packages/tracker/src/shared/request.ts
+  s_ac70ac42e038db::t_2d403cb4816d36 11-16,18-19,29,59-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6605db0a1e5a3126c954e5db3372b7ad117026e7",
+  "prompts": {},
+  "sessions": {
+    "s_ac70ac42e038db": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "orchid-radio",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
