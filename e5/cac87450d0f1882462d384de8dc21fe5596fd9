@@ -1,0 +1,21 @@
+README.md
+  s_77b1e8da229516::t_e2269f394fccd3 64-65
+docs/upgrading.md
+  s_77b1e8da229516::t_dd23e60e2410f8 45-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e5cac87450d0f1882462d384de8dc21fe5596fd9",
+  "prompts": {},
+  "sessions": {
+    "s_77b1e8da229516": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ringed-tracker",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
