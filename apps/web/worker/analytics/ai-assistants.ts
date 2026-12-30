@@ -18,10 +18,3 @@ export const AI_ASSISTANTS: Record<string, string[]> = {
 };
 
 export const AI_ASSISTANT_NAMES = Object.keys(AI_ASSISTANTS);
-
-/** Lowercase alias → assistant name, for normalizing filter values. */
-export const AI_ASSISTANT_ALIASES = new Map(
-  Object.entries(AI_ASSISTANTS).flatMap(([name, aliases]) =>
-    aliases.map((alias) => [alias, name] as const),
-  ),
-);

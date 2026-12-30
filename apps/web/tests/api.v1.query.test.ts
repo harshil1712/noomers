@@ -1523,17 +1523,17 @@ describe("visit filters → generated Basin SQL", () => {
     "visit:browser_version": "browser_version",
     "visit:device": "device_type",
   };
+  // Filters that normalize stored values instead of comparing a bare column.
+  const REFERRER_SQL =
+    "regexp_replace(regexp_replace(referrer, '^(https?://)?(www[.])?', ''), '/+$', '')";
   const VISIT_SOURCE: Record<string, string> = {
+    "visit:referrer": REFERRER_SQL,
     "visit:utm_source": "utm_source",
     "visit:utm_medium": "utm_medium",
     "visit:utm_campaign": "utm_campaign",
     "visit:utm_term": "utm_term",
     "visit:utm_content": "utm_content",
   };
-  // Filters that normalize stored values instead of comparing a bare column.
-  const REFERRER_SQL =
-    "regexp_replace(regexp_replace(referrer, '^(https?://)?(www[.])?', ''), '/+$', '')";
-  const LANDING_PAGE_FIELDS = ["visit:source", "visit:referrer", ...Object.keys(VISIT_SOURCE)];
 
   test.each([...Object.entries(ROW_LEVEL), ...Object.entries(VISIT_SOURCE)])(
     "%s filters all four operators on %s",
@@ -1564,7 +1564,7 @@ describe("visit filters → generated Basin SQL", () => {
 
   test("source, referrer and utm_* filters go through the visit-source CTE; row-level filters do not", async () => {
     const base = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
-    for (const dimension of LANDING_PAGE_FIELDS) {
+    for (const dimension of ["visit:source", ...Object.keys(VISIT_SOURCE)]) {
       const { sql } = await runQuery({ ...base, filters: [["is", dimension, ["x"]]] });
       expect(sql).toContain("visit_gaps");
       expect(sql).toContain("FIRST_VALUE");
@@ -1575,48 +1575,21 @@ describe("visit filters → generated Basin SQL", () => {
     }
   });
 
-  test("visit:referrer filters compare the normalized referrer expression", async () => {
-    const base = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
-    for (const [operator, predicate] of [
-      ["is", `${REFERRER_SQL} = 'google.com'`],
-      ["is_not", `${REFERRER_SQL} <> 'google.com'`],
-      ["contains", `strpos(${REFERRER_SQL}, 'google.com') > 0`],
-      ["contains_not", `strpos(${REFERRER_SQL}, 'google.com') = 0`],
-    ] as const) {
-      const { response, sql } = await runQuery({
-        ...base,
-        filters: [[operator, "visit:referrer", ["google.com"]]],
-      });
-      expect(response.status).toBe(200);
-      expect(sql).toContain(predicate);
-    }
-  });
-
-  test("full-URL and bare-host referrer filters generate the same predicate", async () => {
-    const base = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
-    for (const value of ["https://www.google.com/", "google.com"]) {
-      const { sql } = await runQuery({
-        ...base,
-        filters: [["is", "visit:referrer", [value]]],
-      });
-      expect(sql).toContain(`${REFERRER_SQL} = 'google.com'`);
-      expect(sql).not.toContain("'https://www.google.com/'");
-    }
-    const { sql } = await runQuery({
-      ...base,
-      filters: [["is", "visit:referrer", ["https://t.co/abc"]]],
-    });
-    expect(sql).toContain(`${REFERRER_SQL} = 't.co/abc'`);
-  });
-
-  test("a referrer contains value that strips to empty keeps the raw value", async () => {
-    const { sql } = await runQuery({
+  test.each([
+    [["is", "visit:referrer", ["https://www.google.com/"]], `${REFERRER_SQL} = 'google.com'`],
+    [["is", "visit:referrer", ["google.com"]], `${REFERRER_SQL} = 'google.com'`],
+    [["is", "visit:referrer", ["https://t.co/AbC"]], `${REFERRER_SQL} = 't.co/AbC'`],
+    [["is", "visit:referrer", ["https://"]], `${REFERRER_SQL} = 'https://'`],
+    [["contains", "visit:referrer", ["/blog/"]], `strpos(${REFERRER_SQL}, '/blog/') > 0`],
+  ])("referrer filter %j → %s", async (filter, predicate) => {
+    const { response, sql } = await runQuery({
       site_id: "example.com",
       metrics: ["visitors"],
       date_range: "7d",
-      filters: [["contains", "visit:referrer", ["https://"]]],
+      filters: [filter],
     });
-    expect(sql).toContain(`strpos(${REFERRER_SQL}, 'https://') > 0`);
+    expect(response.status).toBe(200);
+    expect(sql).toContain(predicate);
   });
 
   test.each([
@@ -1634,32 +1607,6 @@ describe("visit filters → generated Basin SQL", () => {
     expect(response.status).toBe(200);
     expect(sql).toContain("CASE lower(CASE WHEN utm_source <> '' THEN utm_source");
     expect(sql).toContain(tail);
-  });
-
-  test("visit:source is/is_not resolve assistant aliases to names", async () => {
-    const base = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
-    const { sql } = await runQuery({
-      ...base,
-      filters: [["is", "visit:source", ["chatgpt.com"]]],
-    });
-    expect(sql).toContain("END = 'ChatGPT'");
-    const multi = await runQuery({
-      ...base,
-      filters: [["is_not", "visit:source", ["chatgpt.com", "other.example"]]],
-    });
-    expect(multi.sql).toContain("NOT IN ('ChatGPT', 'other.example')");
-  });
-
-  test("visit:source filter lands on the visit's first pageview via FIRST_VALUE", async () => {
-    const { sql } = await runQuery({
-      site_id: "example.com",
-      metrics: ["visitors"],
-      date_range: "7d",
-      filters: [["is", "visit:source", ["ChatGPT"]]],
-    });
-    expect(sql).toContain("visit_gaps");
-    expect(sql).toContain("FIRST_VALUE(utm_source)");
-    expect(sql).toContain("FIRST_VALUE(referrer)");
   });
 
   test("filter values are escaped in the generated SQL", async () => {

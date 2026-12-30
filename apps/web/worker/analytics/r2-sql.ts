@@ -1,4 +1,4 @@
-import { AI_ASSISTANTS, AI_ASSISTANT_ALIASES } from "./ai-assistants";
+import { AI_ASSISTANTS } from "./ai-assistants";
 import type { SearchFilters } from "../lib/types";
 
 export interface SessionMetrics {
@@ -138,26 +138,24 @@ type R2SQLResponse<Row> = {
   result?: Row[] | { data?: Row[]; rows?: Row[]; metrics?: R2SQLMetrics };
 };
 
-// Filter field → the event columns its predicate reads.
-const FILTER_COLUMNS: Partial<Record<keyof SearchFilters, string[]>> = {
-  host: ["hostname"],
-  path: ["pathname"],
-  name: ["event_name"],
-  referrer: ["referrer"],
-  source: ["utm_source", "referrer"],
-  browserName: ["browser"],
-  browserVersion: ["browser_version"],
-  country: ["country"],
-  deviceModel: ["device_model"],
-  deviceType: ["device_type"],
-  utmSource: ["utm_source"],
-  utmMedium: ["utm_medium"],
-  utmCampaign: ["utm_campaign"],
-  utmTerm: ["utm_term"],
-  utmContent: ["utm_content"],
+const FILTER_COLUMNS: Partial<Record<keyof SearchFilters, string>> = {
+  host: "hostname",
+  path: "pathname",
+  name: "event_name",
+  referrer: "referrer",
+  browserName: "browser",
+  browserVersion: "browser_version",
+  country: "country",
+  deviceModel: "device_model",
+  deviceType: "device_type",
+  utmSource: "utm_source",
+  utmMedium: "utm_medium",
+  utmCampaign: "utm_campaign",
+  utmTerm: "utm_term",
+  utmContent: "utm_content",
 };
 
-const FILTER_COLUMN_LIST = Object.values(FILTER_COLUMNS).flat();
+const FILTER_COLUMN_LIST = Object.values(FILTER_COLUMNS);
 
 // Only a visit's landing page reliably carries these, so filters on them match
 // the visit's first pageview, like the visit:* dimensions.
@@ -183,7 +181,7 @@ const REFERRER_SQL =
 const RAW_SOURCE_SQL =
   "CASE WHEN utm_source <> '' THEN utm_source " +
   "WHEN referrer <> '' " +
-  "THEN split_part(regexp_replace(referrer, '^([a-z][a-z0-9+.-]*://)?(www[.])?', ''), '/', 1) " +
+  "THEN split_part(regexp_replace(lower(referrer), '^([a-z][a-z0-9+.-]*://)?(www[.])?', ''), '/', 1) " +
   "ELSE '' END";
 
 // Raw source folded onto assistant names, so imported "chatgpt.com" referrers,
@@ -194,33 +192,22 @@ const SOURCE_SQL = `CASE lower(${RAW_SOURCE_SQL}) ${Object.entries(AI_ASSISTANTS
   )
   .join(" ")} ELSE ${RAW_SOURCE_SQL} END`;
 
-// Filter field → predicate expression; plain columns for everything else.
-const FILTER_EXPRESSIONS: Partial<Record<keyof SearchFilters, string>> = {
-  host: "hostname",
-  path: "pathname",
-  name: "event_name",
-  referrer: REFERRER_SQL,
-  source: SOURCE_SQL,
-  browserName: "browser",
-  browserVersion: "browser_version",
-  country: "country",
-  deviceModel: "device_model",
-  deviceType: "device_type",
-  utmSource: "utm_source",
-  utmMedium: "utm_medium",
-  utmCampaign: "utm_campaign",
-  utmTerm: "utm_term",
-  utmContent: "utm_content",
+const filterColumns = (field: keyof SearchFilters): string[] => {
+  if (field === "source") return ["utm_source", "referrer"];
+  const column = FILTER_COLUMNS[field];
+  return column ? [column] : [];
 };
 
-// Referrer filter values normalize the same way the stored column does, so old
-// bookmarks and API callers that send full URLs keep working.
-function normalizeReferrerValue(value: string, operator: R2StatsFilter["operator"]): string {
+const filterExpression = (field: keyof SearchFilters): string | undefined => {
+  if (field === "referrer") return REFERRER_SQL;
+  return field === "source" ? SOURCE_SQL : FILTER_COLUMNS[field];
+};
+
+// Referrer is/is_not values normalize like the stored column, so full URLs
+// from old bookmarks keep working. An unstrippable value keeps its raw form.
+function normalizeReferrerValue(value: string): string {
   const stripped = value.replace(/^(https?:\/\/)?(www\.)?/, "").replace(/\/+$/, "");
-  // A value like "https://" would match everything once stripped; keep it.
-  return (operator === "contains" || operator === "contains_not") && stripped === "" && value !== ""
-    ? value
-    : stripped;
+  return stripped || value;
 }
 
 const KEEP_DEDUPLICATED_ROW = "(COALESCE(event_id, '') = '' OR duplicate_rank = 1)";
@@ -235,9 +222,7 @@ function deduplicatedEventsCte(
 ): string {
   const filterFields = normalizeFilters(filters).map(({ field }) => field);
   const sourceColumns = new Set(
-    filterFields.flatMap((field) =>
-      VISIT_SOURCE_FIELDS.has(field) ? (FILTER_COLUMNS[field] ?? []) : [],
-    ),
+    filterFields.flatMap((field) => (VISIT_SOURCE_FIELDS.has(field) ? filterColumns(field) : [])),
   );
   // A visit in progress when the range starts still needs its landing page, so
   // callers must apply the exact range themselves.
@@ -245,10 +230,7 @@ function deduplicatedEventsCte(
   const end = sqlString(endDate.toISOString());
   const coreColumns = ["event_id", "received_at", "visitor_id", "event_type"];
   const selectColumns = [...coreColumns];
-  for (const column of [
-    ...columns,
-    ...filterFields.flatMap((field) => FILTER_COLUMNS[field] ?? []),
-  ]) {
+  for (const column of [...columns, ...filterFields.flatMap(filterColumns)]) {
     if (!selectColumns.includes(column)) {
       selectColumns.push(column);
     }
@@ -352,14 +334,12 @@ export function normalizeFilters(filters: SearchFilters | R2StatsFilter[]): R2St
 function filtersToPredicate(filters: SearchFilters | R2StatsFilter[]): string {
   const predicates = normalizeFilters(filters)
     .map(({ field, operator, values }) => {
-      const expression = FILTER_EXPRESSIONS[field];
+      const expression = filterExpression(field);
       if (!expression || values.length === 0) return "";
-      let normalized = values;
-      if (field === "referrer") {
-        normalized = values.map((value) => normalizeReferrerValue(value, operator));
-      } else if (field === "source" && (operator === "is" || operator === "is_not")) {
-        normalized = values.map((value) => AI_ASSISTANT_ALIASES.get(value.toLowerCase()) ?? value);
-      }
+      const normalized =
+        field === "referrer" && (operator === "is" || operator === "is_not")
+          ? values.map(normalizeReferrerValue)
+          : values;
       if (operator === "contains" || operator === "contains_not") {
         const comparisons = normalized.map(
           (value) =>
