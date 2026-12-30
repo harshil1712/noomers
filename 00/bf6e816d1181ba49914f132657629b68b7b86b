@@ -1,0 +1,27 @@
+scripts/test_upgrade_preflight.py
+  s_77b1e8da229516::t_a11cdc4d86259b 2,10,13-17,21-26,32,35,41-46,48-51,54-63,68-88,90-91
+docs/upgrading.md
+  s_77b1e8da229516::t_ccc6ad9c78dcea 3-6,15-16,18,20-26,28-31,35-38
+scripts/upgrade-preflight.sh
+  s_77b1e8da229516::t_03cc3ac6bf4cce 2-3,5,8-15,18-20,24-32,35-36
+README.md
+  s_77b1e8da229516::t_5edc0d9c858d80 68
+docs/deploy.md
+  s_77b1e8da229516::t_f4ecd898fa9a94 121-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "00bf6e816d1181ba49914f132657629b68b7b86b",
+  "prompts": {},
+  "sessions": {
+    "s_77b1e8da229516": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ringed-tracker",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
