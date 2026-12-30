@@ -65,8 +65,7 @@ The Plausible APIs authenticate with `Authorization: Bearer <key>`. Manage keys 
 
 ## Upgrading
 
-Merge release tags into your fork through a pull request; the deploy workflow
-stops before changing anything when a version needs preparation. Follow
+Merge a release tag into your fork through a pull request. See
 [docs/upgrading.md](docs/upgrading.md).
 
 ## Connect an AI agent

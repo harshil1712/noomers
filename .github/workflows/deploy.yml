@@ -4,11 +4,6 @@ on:
     branches: [main]
   # re-run from main after a production secret changes (the environment only allows main)
   workflow_dispatch:
-    inputs:
-      confirm_upgrade:
-        description: "I prepared a maintenance window and a restore point (docs/upgrading.md)"
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency: deploy-prod
@@ -40,7 +35,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          UPGRADE_CONFIRMED: ${{ inputs.confirm_upgrade }}
           PROJECT_NAME: ${{ steps.cfg.outputs.name }}
         run: bash scripts/upgrade-preflight.sh "$PROJECT_NAME"
       - run: vp check
