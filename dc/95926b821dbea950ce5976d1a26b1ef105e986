@@ -1,0 +1,44 @@
+apps/web/worker/analytics/__tests__/r2-sql.test.ts
+  s_89832ac502ce56::t_553d18deaaf02c 722
+  s_89832ac502ce56::t_332a44224b00db 772-775,779,781
+  s_89832ac502ce56::t_ae8d87eed69d48 845-864
+  s_c10b29b6e2db51::t_1a014df77bc24e 788-798
+apps/web/tests/api.v1.query.test.ts
+  s_89832ac502ce56::t_51aebcfe4e365a 1526-1528,1530
+  s_89832ac502ce56::t_288417968bf0ec 1567
+  s_89832ac502ce56::t_45f6d20ec929ea 1578-1585,1589,1591
+  s_89832ac502ce56::t_6792ce250fed16 1592
+apps/web/worker/analytics/r2-sql.ts
+  s_89832ac502ce56::t_65d4e23fb76316 184
+  s_89832ac502ce56::t_2a703a11cc678f 1
+  s_89832ac502ce56::t_33b75aa161e475 141-155,158
+  s_89832ac502ce56::t_a929bf49dad28c 195-203,206-208,210
+  s_89832ac502ce56::t_550ac34f55d2c6 339-341
+  s_89832ac502ce56::t_b99ea0e3166792 225,233,337,342
+apps/web/tests/dashboard-handlers.test.ts
+  s_89832ac502ce56::t_d17b0169248413 193,202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dc95926b821dbea950ce5976d1a26b1ef105e986",
+  "prompts": {},
+  "sessions": {
+    "s_89832ac502ce56": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "chemical-archduke",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    },
+    "s_c10b29b6e2db51": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_c10b29b6e2db51",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
