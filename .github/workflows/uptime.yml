@@ -28,12 +28,14 @@ jobs:
             exit 0
           fi
 
+          NAME=$(grep -o '^  name: "[^"]*"' project.config.ts | head -1 | cut -d'"' -f2)
+          pipeline_name="${NAME}_events_pipeline"
           pipelines=$(curl -sS --fail --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 \
             -H "Authorization: Bearer $CLOUDFLARE_MONITOR_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/pipelines?name=noomers_events_pipeline&per_page=100")
-          pipeline_id=$(jq -r 'first(.result[] | select(.name == "noomers_events_pipeline").id) // empty' <<<"$pipelines")
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pipelines/v1/pipelines?name=$pipeline_name&per_page=100")
+          pipeline_id=$(jq -r --arg n "$pipeline_name" 'first(.result[] | select(.name == $n).id) // empty' <<<"$pipelines")
           if [ -z "$pipeline_id" ]; then
-            echo "::error::Pipeline noomers_events_pipeline not found"
+            echo "::error::Pipeline $pipeline_name not found"
             exit 1
           fi
 

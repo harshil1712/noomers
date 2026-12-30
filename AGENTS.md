@@ -14,7 +14,7 @@ noomers is a pnpm monorepo for self-hosted, privacy-first web analytics on Cloud
 | `alchemy.run.ts`    | All infrastructure (Alchemy IaC). No resource is created any other way.                                                                                                                                                                                                          |
 | `project.config.ts` | Single source for names/domains.                                                                                                                                                                                                                                                 |
 
-Key references: `README.md` for user-facing behavior, `docs/deploy.md` for CI deploy.
+Key references: `README.md` for user-facing behavior, `docs/deploy.md` for CI deploy, `docs/upgrading.md` for self-host upgrades (`scripts/upgrade-preflight.sh` gates them).
 
 ## Toolchain
 

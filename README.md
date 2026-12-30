@@ -61,6 +61,12 @@ Registration is controlled by the deployer. By default (`SIGNUP_DISABLED` unset)
 
 `BETTER_AUTH_SECRET`, the Basin SQL/Catalog tokens, `CF_ACCOUNT_ID`, and `R2_SQL_BUCKET` are minted or derived by `alchemy.run.ts` — they are not hand-managed secrets.
 
+## Upgrading
+
+Merge release tags into your fork through a pull request; the deploy workflow
+stops before changing anything when a version needs preparation. Follow
+[docs/upgrading.md](docs/upgrading.md).
+
 The Plausible APIs authenticate with `Authorization: Bearer <key>`. Manage keys in the dashboard at **Settings → Integrations**: a Read-only key authorizes analytics queries (`POST /api/v1/query`, `POST /api/v1/funnel`, `GET /api/v1/event-props`, `GET /api/v1/realtime`) and read-only Sites API endpoints (sites, teams, goals, custom properties, saved funnels at `GET /api/v1/sites/funnels`), while a Full-access key also authorizes creating, updating and deleting sites, goals and custom properties. API calls are rate-limited per owner to 60 requests per minute — over the limit returns `429` with `Retry-After`.
 
 ## Connect an AI agent
@@ -126,6 +132,7 @@ Verification before every change: `vp check`, `vp run -r test`, `vp run -r build
 
 - [AGENTS.md](AGENTS.md) — repo rules and invariants
 - [docs/deploy.md](docs/deploy.md) — CI deploy, token permissions, secrets
+- [docs/upgrading.md](docs/upgrading.md) — upgrading a self-hosted install
 
 ## License
 

@@ -13,6 +13,12 @@ jobs:
     if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - name: Read project config
+        id: cfg
+        run: |
+          NAME=$(grep -o '^  name: "[^"]*"' project.config.ts | head -1 | cut -d'"' -f2)
+          [ -n "$NAME" ] || { echo "::error::project.config.ts has no name"; exit 1; }
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - name: Check secrets
         run: |
           if [ -z "${{ secrets.CLOUDFLARE_API_TOKEN }}" ] || [ -z "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" ] || [ -z "${{ secrets.WORKERS_DEV_SUBDOMAIN }}" ]; then
@@ -31,11 +37,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PR_NAME: pr-${{ github.event.pull_request.number }}
-          PUBLIC_APP_URL: https://pr-${{ github.event.pull_request.number }}-noomers-web.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev
+          PUBLIC_APP_URL: https://pr-${{ github.event.pull_request.number }}-${{ steps.cfg.outputs.name }}-web.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev
         run: npx alchemy deploy --stage pr-${{ github.event.pull_request.number }} --yes
       - name: Smoke preview URLs
+        env:
+          PROJECT_NAME: ${{ steps.cfg.outputs.name }}
         run: |
-          W="https://pr-${{ github.event.pull_request.number }}-noomers-web.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev"
+          W="https://pr-${{ github.event.pull_request.number }}-$PROJECT_NAME-web.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev"
           for u in "$W/api/health/ready" "$W/tracker.js" "$W/sign-in"; do
             # same retry window as the prod smoke: a fresh stage's Basin can 503 for a few seconds
             code=$(curl -sS --retry 6 --retry-delay 10 --retry-all-errors -o /dev/null -w "%{http_code}" --max-time 30 "$u")
@@ -47,6 +55,12 @@ jobs:
     if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - name: Read project config
+        id: cfg
+        run: |
+          NAME=$(grep -o '^  name: "[^"]*"' project.config.ts | head -1 | cut -d'"' -f2)
+          [ -n "$NAME" ] || { echo "::error::project.config.ts has no name"; exit 1; }
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - uses: voidzero-dev/setup-vp@68f39c78aaf39be468cabd2afb09c162574c84af # v1.21.2
         with:
           cache: true
@@ -65,5 +79,5 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PR_NAME: pr-${{ github.event.pull_request.number }}
-          PUBLIC_APP_URL: https://pr-${{ github.event.pull_request.number }}-noomers-web.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev
+          PUBLIC_APP_URL: https://pr-${{ github.event.pull_request.number }}-${{ steps.cfg.outputs.name }}-web.${{ secrets.WORKERS_DEV_SUBDOMAIN }}.workers.dev
         run: npx alchemy destroy --stage pr-${{ github.event.pull_request.number }} --yes

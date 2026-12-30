@@ -118,8 +118,10 @@ Managed snapshot expiration on the Data Catalog (enabled in
   `site_tombstones` so dependents key on the opaque `site_key` and domain
   uniqueness becomes per-owner (`owner_id, domain`). **Take a maintenance
   window:** stop all worker writers, take a database backup, apply the
-  migration and deploy only the new worker together. A pre-0010 worker
-  must never run against the migrated schema — its goal, property and
+  migration and deploy only the new worker together. The deploy stops on
+  its own until the operator confirms the window (see
+  [docs/upgrading.md](upgrading.md)). A pre-0010 worker must never run
+  against the migrated schema — its goal, property and
   deletion paths still write and filter by domain — and a rollback to the
   old worker requires restoring the backup, not just reverting the deploy.
   The production workflow enforces this too: before deploying it probes the
