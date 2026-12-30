@@ -1,0 +1,23 @@
+AGENTS.md
+  s_77b1e8da229516::t_23cca8374ba63f 17
+docs/deploy.md
+  s_77b1e8da229516::t_7a6e3e762b801a 121-122
+docs/upgrading.md
+  s_77b1e8da229516::t_910e5a7152d3d9 3-6,9-11,21,28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "99f0705a3336fc90ffba0483ae0f4ef2163393a2",
+  "prompts": {},
+  "sessions": {
+    "s_77b1e8da229516": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ringed-tracker",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
