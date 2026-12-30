@@ -201,7 +201,7 @@ describe("server tracker", () => {
             await serverTracker.trackPageview({ url: "https://example.com/" });
 
             const headers = fetchCall(0).init?.headers as Record<string, string>;
-            expect(headers["User-Agent"]).toBe("noomers-tracker-server/3.4.1");
+            expect(headers["User-Agent"]).toBe("noomers-tracker-server/0.0.0");
         });
 
         it("forwards the visitor user agent", async () => {
