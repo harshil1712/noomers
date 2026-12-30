@@ -1,6 +1,6 @@
 # Upgrading
 
-> **Last deployed before 17 December 2026? Don't upgrade yet.** It can lose
+> **Last deployed before 24 December 2026? Don't upgrade yet.** It can lose
 > visits or connect noomers to an empty database.
 > [Open an issue](https://github.com/harshil1712/noomers/issues) first.
 
