@@ -11,7 +11,7 @@ AGENTS.md
 .github/workflows/uptime.yml
   s_77b1e8da229516::t_fc0ec57cafe38f 31-32,35-36,38
 docs/upgrading.md
-  s_77b1e8da229516::t_a1a3dae3c93c32 3-5,7-9,14-17,31-32,41-46,61,83-84,96-103,105-106,116-120
+  s_77b1e8da229516::t_a1a3dae3c93c32 3-5,7-9,14-17,31-32,41-46,41-44,46,61,83-84,96-103,105-106,116-120
   s_77b1e8da229516::t_4bb4787a10f58a 1-2,6,10-13,18-29,33-40,47-60,62-82,85-95,104,107-115
   s_77b1e8da229516::t_02c675d4febea1 30
 .github/workflows/deploy.yml
@@ -38,7 +38,8 @@ scripts/test_upgrade_preflight.py
   s_77b1e8da229516::t_0c400a8af13bbc 376-377
 README.md
   s_77b1e8da229516::t_3611b9cb45457f 135
-  s_77b1e8da229516::t_6577573fa0134c 64-69
+  s_77b1e8da229516::t_6577573fa0134c 64-69,64-68
+  s_77b1e8da229516::t_7991418884271b 69
 ---
 {
   "schema_version": "authorship/3.0.0",
