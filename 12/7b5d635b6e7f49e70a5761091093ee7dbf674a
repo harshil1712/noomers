@@ -1,0 +1,23 @@
+packages/tracker/src/server/request.ts
+  s_77b1e8da229516::t_a4ddae3e5adc2d 23
+packages/tracker/package.json
+  s_77b1e8da229516::t_af4daa4217518b 3-5
+packages/tracker/src/server/__tests__/server.test.ts
+  s_77b1e8da229516::t_044616199c5f8a 204
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "127b5d635b6e7f49e70a5761091093ee7dbf674a",
+  "prompts": {},
+  "sessions": {
+    "s_77b1e8da229516": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ringed-tracker",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
