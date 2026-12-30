@@ -1,0 +1,69 @@
+apps/web/worker/analytics/r2-sql.ts
+  s_89832ac502ce56::t_2a40156aeb9a21 336
+  s_89832ac502ce56::t_2674b23bb10e61 1062,1064-1066
+  s_89832ac502ce56::t_ff99952ef133b6 355-362,364,366,370-371,373
+  s_89832ac502ce56::t_f341ed36dfcad2 239
+  s_89832ac502ce56::t_d4b4e176363e87 1
+  s_89832ac502ce56::t_9f70587d7536fc 141-198,202-203,216-224
+README.md
+  s_89832ac502ce56::t_152794aed535ef 118-119
+apps/web/worker/lib/utils.ts
+  s_89832ac502ce56::t_902597c6072881 24-26
+apps/web/worker/routes/dashboard.ts
+  s_89832ac502ce56::t_2f16ea662c2f91 15-22
+  s_89832ac502ce56::t_c93097adb7e18f 473
+  s_89832ac502ce56::t_78e567d65c0cfa 98,108-109
+  s_89832ac502ce56::t_7034bc10cd435a 506
+  s_89832ac502ce56::t_24cc2bd25bacfd 480-484
+apps/web/src/lib/dashboard-api.ts
+  s_89832ac502ce56::t_82d447f7fc23e6 239
+apps/web/worker/analytics/stats-api.ts
+  s_89832ac502ce56::t_418b124e0af4fb 519-523
+  s_89832ac502ce56::t_da34c56f02f1c8 88
+apps/web/browser/app.spec.ts
+  s_89832ac502ce56::t_dd4845d9f93157 77-87
+  s_89832ac502ce56::t_86e26a6e6da590 513-542
+apps/web/worker/lib/types.ts
+  s_89832ac502ce56::t_bce79444dc1301 6
+apps/web/tests/dashboard-handlers.test.ts
+  s_89832ac502ce56::t_2846bf904a27b5 186-236
+apps/web/worker/routes/mcp.ts
+  s_89832ac502ce56::t_dea3407ef6a5f7 141
+  s_89832ac502ce56::t_5ca7e8602ef75b 27
+apps/web/worker/analytics/ai-assistants.ts
+  s_89832ac502ce56::t_85d9537c0625c6 1-27
+apps/web/src/routes/_authed/dashboard.tsx
+  s_89832ac502ce56::t_e0f46d127658bf 1193,1195-1197
+  s_89832ac502ce56::t_f15172f974a616 1194
+  s_89832ac502ce56::t_44c962100007d6 1416-1423
+  s_89832ac502ce56::t_39c7cc8eef43d0 90
+  s_89832ac502ce56::t_91214066c1a9a4 126
+  s_89832ac502ce56::t_ceaec52824fcaa 56
+apps/web/tests/api.v1.query.test.ts
+  s_89832ac502ce56::t_ff77004b1ef47f 1720
+  s_89832ac502ce56::t_f89e825c9db301 786
+  s_89832ac502ce56::t_0fddcafa87ddfd 839-840
+  s_89832ac502ce56::t_e02fe1adadbba9 1565,1567
+  s_89832ac502ce56::t_6100e535103963 1704
+  s_89832ac502ce56::t_b907e854e450bd 1680-1683
+  s_89832ac502ce56::t_b10542259c9652 1578-1664,1675
+  s_89832ac502ce56::t_e1e7d339a4bb66 1533-1536
+apps/web/worker/analytics/__tests__/r2-sql.test.ts
+  s_89832ac502ce56::t_2a7c2ba621b892 785-839
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a768fc7fa00ab677621e0b374bde31678f6a07a6",
+  "prompts": {},
+  "sessions": {
+    "s_89832ac502ce56": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "chemical-archduke",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
