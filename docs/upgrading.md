@@ -42,7 +42,8 @@ The same stop appears if you ran `vp run deploy:dev` before your first
 production deploy. In that case only, remove the test deploy and its data with
 `npx alchemy destroy --stage dev`, then run the deploy again. Don't run it if
 you have ever deployed production: both use the same Worker name, so it could
-delete your live Worker.
+delete your live Worker. If it stops because the `<name>-warehouse-dev` bucket
+is not empty, empty that bucket in the Cloudflare dashboard and run it again.
 
 ## From before 17 December 2026 (migration 0010)
 
