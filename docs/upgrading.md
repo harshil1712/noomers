@@ -23,6 +23,12 @@
 
 ## For maintainers
 
-Releases are named `vYYYY.M.N`. Tag a `main` commit that is already running on
-noomers Cloud and publish it with GitHub's generated notes. If an upgrade needs
-a manual step, put "Action required" at the top of the notes.
+Releases are named `vMAJOR.MINOR.PATCH`, starting at `v1.0.0`:
+
+- **Major:** the upgrade needs a manual step. Put "Action required" at the top
+  of the notes.
+- **Minor:** new features.
+- **Patch:** fixes.
+
+Tag a `main` commit that is already running on noomers Cloud and publish it
+with GitHub's generated notes.
