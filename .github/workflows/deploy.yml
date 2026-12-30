@@ -31,12 +31,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bash scripts/cf-token-preflight.sh ${{ steps.cfg.outputs.domain }}
-      - name: Upgrade preflight
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PROJECT_NAME: ${{ steps.cfg.outputs.name }}
-        run: bash scripts/upgrade-preflight.sh "$PROJECT_NAME"
       - run: vp check
       - run: vp run -r test
       - run: vp run -r build

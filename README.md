@@ -131,7 +131,6 @@ Verification before every change: `vp check`, `vp run -r test`, `vp run -r build
 
 - [AGENTS.md](AGENTS.md) — repo rules and invariants
 - [docs/deploy.md](docs/deploy.md) — CI deploy, token permissions, secrets
-- [docs/upgrading.md](docs/upgrading.md) — upgrading a self-hosted install
 
 ## License
 
