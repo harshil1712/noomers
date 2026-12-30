@@ -3,6 +3,7 @@ export interface SearchFilters {
   path?: string;
   name?: string;
   referrer?: string;
+  source?: string;
   deviceModel?: string;
   deviceType?: string;
   country?: string;

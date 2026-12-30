@@ -53,6 +53,7 @@ const FILTER_LABELS = {
   path: "Path",
   name: "Event",
   referrer: "Referrer",
+  source: "Source",
   deviceType: "Device",
   country: "Country",
   browserName: "Browser",
@@ -86,6 +87,7 @@ const PANELS: {
     title: "Sources",
     tabs: [
       { card: "referrer", label: "Referrers", filter: "referrer" },
+      { card: "ai-assistants", label: "AI assistants", filter: "source" },
       { card: "campaigns", label: "Campaigns" },
     ],
   },
@@ -121,6 +123,7 @@ interface SearchParams {
   path?: string;
   name?: string;
   referrer?: string;
+  source?: string;
   deviceType?: string;
   country?: string;
   browserName?: string;
@@ -1187,6 +1190,11 @@ function BreakdownTable({
           })}
         </Table.Body>
       </Table>
+      {realCard === "ai-assistants" && (
+        <Text variant="secondary" size="sm" DANGEROUS_className="mt-2 block">
+          Only counts visits with a referrer or campaign tag. Other AI visits show as Direct.
+        </Text>
+      )}
       {pagination}
     </div>
   );
@@ -1402,6 +1410,14 @@ function EmptyRows({ site, card }: { site: string; card: string }) {
       <Empty
         title="No goals yet"
         description="Add a goal to count how many visitors reach a page or send an event."
+      />
+    );
+  }
+  if (card === "ai-assistants") {
+    return (
+      <Empty
+        title="No visits from AI assistants in this range"
+        description="Visits from ChatGPT, Claude, Gemini and others appear here."
       />
     );
   }

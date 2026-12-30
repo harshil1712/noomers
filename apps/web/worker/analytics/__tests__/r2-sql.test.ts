@@ -782,6 +782,61 @@ describe("entry/exit page dimensions", () => {
   });
 });
 
+describe("source and referrer expressions", () => {
+  const REFERRER_SQL =
+    "regexp_replace(regexp_replace(referrer, '^(https?://)?(www[.])?', ''), '/+$', '')";
+
+  const breakdownQuery = async (
+    dimension: Parameters<R2SQLAPI["getSessionBreakdown"]>[4],
+    filters: Parameters<R2SQLAPI["getSessionBreakdown"]>[3] = {},
+  ) => {
+    const { api, queryOf } = createR2SqlApi([]);
+    await api.getSessionBreakdown(
+      "example.com",
+      new Date("2026-08-01T00:00:00.000Z"),
+      new Date("2026-08-02T00:00:00.000Z"),
+      filters,
+      dimension,
+    );
+    return queryOf().replace(/\s+/g, " ");
+  };
+
+  test("visit:referrer groups on the normalized referrer", async () => {
+    const query = await breakdownQuery("visit:referrer");
+    expect(query).toContain(`${REFERRER_SQL} AS dimension_value`);
+  });
+
+  test("visit:source folds referrer hosts and utm tags onto assistant names", async () => {
+    const query = await breakdownQuery("visit:source");
+    expect(query).toContain(
+      "CASE lower(CASE WHEN utm_source <> '' THEN utm_source WHEN referrer <> '' THEN split_part(regexp_replace(referrer, '^([a-z][a-z0-9+.-]*://)?(www[.])?', ''), '/', 1) ELSE '' END)",
+    );
+    expect(query).toContain("WHEN 'chatgpt.com' THEN 'ChatGPT'");
+    expect(query).toContain("WHEN 'com.openai.chatgpt' THEN 'ChatGPT'");
+    expect(query).toContain("AS dimension_value");
+  });
+
+  test("funnel with a source filter rewrites both columns on the landing page", async () => {
+    const { api, queryOf } = createR2SqlApi([]);
+    await api.getFunnel(
+      "example.com",
+      new Date("2026-08-01T10:00:00.000Z"),
+      new Date("2026-08-02T00:00:00.000Z"),
+      [{ field: "source", operator: "is", values: ["chatgpt.com"] }],
+      [
+        { type: "pageview", value: "/" },
+        { type: "event", value: "signup" },
+      ],
+    );
+    const query = queryOf().replace(/\s+/g, " ");
+    expect(query).toContain("visit_gaps");
+    expect(query).toContain("FIRST_VALUE(utm_source)");
+    expect(query).toContain("FIRST_VALUE(referrer)");
+    expect(query).toContain("WHEN 'chatgpt.com' THEN 'ChatGPT'");
+    expect(query).toContain("END = 'ChatGPT'");
+  });
+});
+
 describe("getFunnel", () => {
   test("chains ordered steps per visitor and maps counts", async () => {
     const { api, queryOf } = createR2SqlApi([{ v_0: "10", v_1: 3 }]);

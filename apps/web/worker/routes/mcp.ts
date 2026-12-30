@@ -24,6 +24,7 @@ import {
   SUPPORTED_FUNNEL_FILTER_DIMENSIONS,
 } from "../analytics/stats-api";
 import type { R2SQLAPI } from "../analytics/r2-sql";
+import { AI_ASSISTANT_NAMES } from "../analytics/ai-assistants";
 import type { SiteIdentityMode } from "../sites/repository";
 
 const SERVER_INSTRUCTIONS =
@@ -137,6 +138,7 @@ function buildServer(ctx: OperationContext, scope: ApiKeyScope): McpServer {
       title: "Query stats",
       description:
         "Query historical analytics metrics, optional single-dimension breakdown, filters, and sorting. metrics in each result row follow the requested order. visitors are unique per day because visitor IDs rotate daily, so nobody can be followed across days. " +
+        `The visit:source dimension reports AI assistants by name (${AI_ASSISTANT_NAMES.join(", ")}); filtering visit:source by a name scopes every metric and dimension to that assistant's landing pages, goals, and more. ` +
         VISITOR_DATA_NOTE +
         " " +
         HISTORY_LAG_NOTE,

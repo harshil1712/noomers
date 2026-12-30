@@ -236,6 +236,7 @@ export type BreakdownCard =
   | "entry-pages"
   | "exit-pages"
   | "referrer"
+  | "ai-assistants"
   | "events"
   | "browser"
   | "browserversion"

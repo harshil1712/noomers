@@ -183,6 +183,57 @@ describe("dashboard handlers (ported loader tests)", () => {
     );
   });
 
+  test("ai-assistants → visit:source restricted to assistant names", async () => {
+    const getSessionBreakdown = vi.fn().mockResolvedValue({ rows: [] });
+    await cardBreakdown(ctx({ getSessionBreakdown }), url("ai-assistants?site=x"), "ai-assistants");
+    expect(getSessionBreakdown).toHaveBeenCalledWith(
+      "x",
+      expect.any(Date),
+      expect.any(Date),
+      [
+        {
+          field: "source",
+          operator: "is",
+          values: expect.arrayContaining(["ChatGPT", "Claude", "Perplexity"]),
+        },
+      ],
+      "visit:source",
+      undefined,
+      expect.objectContaining({ orderBy: [{ field: "visits", direction: "desc" }] }),
+    );
+  });
+
+  test("ai-assistants ANDs the assistant filter with URL filters", async () => {
+    const getSessionBreakdown = vi.fn().mockResolvedValue({ rows: [] });
+    await cardBreakdown(
+      ctx({ getSessionBreakdown }),
+      url("ai-assistants?site=x&path=/pricing&source=ChatGPT"),
+      "ai-assistants",
+    );
+    const filters = getSessionBreakdown.mock.calls[0][3];
+    expect(filters).toEqual([
+      { field: "path", operator: "is", values: ["/pricing"] },
+      { field: "source", operator: "is", values: ["ChatGPT"] },
+      {
+        field: "source",
+        operator: "is",
+        values: expect.arrayContaining(["ChatGPT", "Claude"]),
+      },
+    ]);
+  });
+
+  test("source search param is read into filters", async () => {
+    const getSessionMetrics = vi.fn().mockResolvedValue({
+      views: 0,
+      visitors: 0,
+      visits: 0,
+      bounces: 0,
+      averageVisitDuration: null,
+    });
+    await stats(ctx({ getSessionMetrics }), url("stats?site=x&interval=7d&source=ChatGPT"));
+    expect(getSessionMetrics.mock.calls[0][3]).toMatchObject({ source: "ChatGPT" });
+  });
+
   test("country maps codes to display names", async () => {
     const getSessionBreakdown = vi.fn().mockResolvedValue({
       rows: [{ dimension: "US", visitors: 1, visits: 1, views: 2, events: 2 }],

@@ -74,6 +74,17 @@ async function serveApp(page: Page, signedIn: boolean, dashboard = defaultDashbo
             ],
           },
         });
+      case "ai-assistants":
+        return route.fulfill({
+          json: {
+            page: 1,
+            hasNextPage: false,
+            countsByProperty: [
+              ["ChatGPT", 6, 7],
+              ["Claude", 2, 3],
+            ],
+          },
+        });
       case "goals":
         return route.fulfill({ json: { goals: [] } });
       case "funnels":
@@ -497,6 +508,36 @@ test("a user can find a lower-ranked page, filter the dashboard and return", asy
   await expect(table.getByRole("row")).toHaveCount(2);
   await page.getByRole("button", { name: "Remove path filter" }).click();
   await expect(table.getByRole("row")).toHaveCount(11);
+});
+
+test("the AI assistants tab lists assistants and filters the dashboard", async ({ page }) => {
+  await serveApp(page, true);
+  const requested: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (url.includes("/api/dashboard/") && !url.includes("ai-assistants")) requested.push(url);
+  });
+  await page.goto("/");
+  await page.getByRole("main").getByRole("link", { name: domain, exact: true }).click();
+  await page.getByRole("tab", { name: "AI assistants" }).click();
+  const table = page.getByRole("table").filter({ hasText: "ChatGPT" });
+  await expect(table.getByText("Claude")).toBeVisible();
+  await expect(page.getByText("Only counts visits with a referrer or campaign tag")).toBeVisible();
+  await table.getByRole("button", { name: "ChatGPT", exact: true }).click();
+  await expect(page).toHaveURL(/source=ChatGPT/);
+  await expect(page.getByText("Source: ChatGPT")).toBeVisible();
+  await expect.poll(() => requested.some((url) => url.includes("source=ChatGPT"))).toBe(true);
+});
+
+test("the AI assistants tab shows an empty state without assistant visits", async ({ page }) => {
+  await serveApp(page, true);
+  await page.route("**/api/dashboard/ai-assistants*", (route) =>
+    route.fulfill({ json: { countsByProperty: [], page: 1, hasNextPage: false } }),
+  );
+  await page.goto("/");
+  await page.getByRole("main").getByRole("link", { name: domain, exact: true }).click();
+  await page.getByRole("tab", { name: "AI assistants" }).click();
+  await expect(page.getByText("No visits from AI assistants in this range")).toBeVisible();
 });
 
 test("a user can find Settings, save one site's timezone and keep another edit", async ({

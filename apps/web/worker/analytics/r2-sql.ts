@@ -1,3 +1,4 @@
+import { AI_ASSISTANTS, AI_ASSISTANT_ALIASES } from "./ai-assistants";
 import type { SearchFilters } from "../lib/types";
 
 export interface SessionMetrics {
@@ -137,11 +138,69 @@ type R2SQLResponse<Row> = {
   result?: Row[] | { data?: Row[]; rows?: Row[]; metrics?: R2SQLMetrics };
 };
 
-const FILTER_COLUMNS: Partial<Record<keyof SearchFilters, string>> = {
+// Filter field → the event columns its predicate reads.
+const FILTER_COLUMNS: Partial<Record<keyof SearchFilters, string[]>> = {
+  host: ["hostname"],
+  path: ["pathname"],
+  name: ["event_name"],
+  referrer: ["referrer"],
+  source: ["utm_source", "referrer"],
+  browserName: ["browser"],
+  browserVersion: ["browser_version"],
+  country: ["country"],
+  deviceModel: ["device_model"],
+  deviceType: ["device_type"],
+  utmSource: ["utm_source"],
+  utmMedium: ["utm_medium"],
+  utmCampaign: ["utm_campaign"],
+  utmTerm: ["utm_term"],
+  utmContent: ["utm_content"],
+};
+
+const FILTER_COLUMN_LIST = Object.values(FILTER_COLUMNS).flat();
+
+// Only a visit's landing page reliably carries these, so filters on them match
+// the visit's first pageview, like the visit:* dimensions.
+const VISIT_SOURCE_FIELDS: ReadonlySet<keyof SearchFilters> = new Set([
+  "referrer",
+  "source",
+  "utmSource",
+  "utmMedium",
+  "utmCampaign",
+  "utmTerm",
+  "utmContent",
+]);
+
+// Stored referrers come in two shapes — full URLs ("https://www.google.com/")
+// from the tracker and bare hosts/paths ("t.co/abc") from imports and utm/ref
+// fallbacks — so comparisons normalize to Plausible's stored form. Non-http(s)
+// schemes like android-app:// are kept.
+const REFERRER_SQL =
+  "regexp_replace(regexp_replace(referrer, '^(https?://)?(www[.])?', ''), '/+$', '')";
+
+// Raw visit source: utm_source wins, else the referrer's host sans any scheme
+// and www., else empty.
+const RAW_SOURCE_SQL =
+  "CASE WHEN utm_source <> '' THEN utm_source " +
+  "WHEN referrer <> '' " +
+  "THEN split_part(regexp_replace(referrer, '^([a-z][a-z0-9+.-]*://)?(www[.])?', ''), '/', 1) " +
+  "ELSE '' END";
+
+// Raw source folded onto assistant names, so imported "chatgpt.com" referrers,
+// "chatgpt" utm tags and Android app ids all count as ChatGPT.
+const SOURCE_SQL = `CASE lower(${RAW_SOURCE_SQL}) ${Object.entries(AI_ASSISTANTS)
+  .flatMap(([name, aliases]) =>
+    aliases.map((alias) => `WHEN ${sqlString(alias)} THEN ${sqlString(name)}`),
+  )
+  .join(" ")} ELSE ${RAW_SOURCE_SQL} END`;
+
+// Filter field → predicate expression; plain columns for everything else.
+const FILTER_EXPRESSIONS: Partial<Record<keyof SearchFilters, string>> = {
   host: "hostname",
   path: "pathname",
   name: "event_name",
-  referrer: "referrer",
+  referrer: REFERRER_SQL,
+  source: SOURCE_SQL,
   browserName: "browser",
   browserVersion: "browser_version",
   country: "country",
@@ -154,18 +213,15 @@ const FILTER_COLUMNS: Partial<Record<keyof SearchFilters, string>> = {
   utmContent: "utm_content",
 };
 
-const FILTER_COLUMN_LIST = Object.values(FILTER_COLUMNS);
-
-// Only a visit's landing page reliably carries these, so filters on them match
-// the visit's first pageview, like the visit:* dimensions.
-const VISIT_SOURCE_FIELDS: ReadonlySet<keyof SearchFilters> = new Set([
-  "referrer",
-  "utmSource",
-  "utmMedium",
-  "utmCampaign",
-  "utmTerm",
-  "utmContent",
-]);
+// Referrer filter values normalize the same way the stored column does, so old
+// bookmarks and API callers that send full URLs keep working.
+function normalizeReferrerValue(value: string, operator: R2StatsFilter["operator"]): string {
+  const stripped = value.replace(/^(https?:\/\/)?(www\.)?/, "").replace(/\/+$/, "");
+  // A value like "https://" would match everything once stripped; keep it.
+  return (operator === "contains" || operator === "contains_not") && stripped === "" && value !== ""
+    ? value
+    : stripped;
+}
 
 const KEEP_DEDUPLICATED_ROW = "(COALESCE(event_id, '') = '' OR duplicate_rank = 1)";
 
@@ -180,7 +236,7 @@ function deduplicatedEventsCte(
   const filterFields = normalizeFilters(filters).map(({ field }) => field);
   const sourceColumns = new Set(
     filterFields.flatMap((field) =>
-      VISIT_SOURCE_FIELDS.has(field) ? [FILTER_COLUMNS[field]!] : [],
+      VISIT_SOURCE_FIELDS.has(field) ? (FILTER_COLUMNS[field] ?? []) : [],
     ),
   );
   // A visit in progress when the range starts still needs its landing page, so
@@ -277,7 +333,7 @@ function validateTableName(table: string): string {
   return table;
 }
 
-function normalizeFilters(filters: SearchFilters | R2StatsFilter[]): R2StatsFilter[] {
+export function normalizeFilters(filters: SearchFilters | R2StatsFilter[]): R2StatsFilter[] {
   return Array.isArray(filters)
     ? filters
     : Object.entries(filters).flatMap(([field, value]) =>
@@ -296,19 +352,25 @@ function normalizeFilters(filters: SearchFilters | R2StatsFilter[]): R2StatsFilt
 function filtersToPredicate(filters: SearchFilters | R2StatsFilter[]): string {
   const predicates = normalizeFilters(filters)
     .map(({ field, operator, values }) => {
-      const column = FILTER_COLUMNS[field];
-      if (!column || values.length === 0) return "";
+      const expression = FILTER_EXPRESSIONS[field];
+      if (!expression || values.length === 0) return "";
+      let normalized = values;
+      if (field === "referrer") {
+        normalized = values.map((value) => normalizeReferrerValue(value, operator));
+      } else if (field === "source" && (operator === "is" || operator === "is_not")) {
+        normalized = values.map((value) => AI_ASSISTANT_ALIASES.get(value.toLowerCase()) ?? value);
+      }
       if (operator === "contains" || operator === "contains_not") {
-        const comparisons = values.map(
+        const comparisons = normalized.map(
           (value) =>
-            `strpos(${column}, ${sqlString(value)}) ${operator === "contains" ? "> 0" : "= 0"}`,
+            `strpos(${expression}, ${sqlString(value)}) ${operator === "contains" ? "> 0" : "= 0"}`,
         );
         return `(${comparisons.join(operator === "contains" ? " OR " : " AND ")})`;
       }
-      if (values.length === 1) {
-        return `${column} ${operator === "is" ? "=" : "<>"} ${sqlString(values[0])}`;
+      if (normalized.length === 1) {
+        return `${expression} ${operator === "is" ? "=" : "<>"} ${sqlString(normalized[0])}`;
       }
-      return `${column} ${operator === "is" ? "IN" : "NOT IN"} (${values.map(sqlString).join(", ")})`;
+      return `${expression} ${operator === "is" ? "IN" : "NOT IN"} (${normalized.map(sqlString).join(", ")})`;
     })
     .filter(Boolean)
     .join(" AND ");
@@ -997,12 +1059,11 @@ export class R2SQLAPI {
     let eventDimensionSql = eventDimension;
     let dimensionColumns: string[] = eventDimension ? [eventDimension] : [];
     if (dimension === "visit:source") {
-      // utm_source wins, else referrer hostname sans www., else empty
-      eventDimensionSql = `CASE
-                WHEN utm_source <> '' THEN utm_source
-                WHEN referrer <> '' THEN regexp_replace(split_part(referrer, '/', 3), '^www\\.', '')
-                ELSE '' END`;
+      eventDimensionSql = SOURCE_SQL;
       dimensionColumns = ["utm_source", "referrer"];
+    } else if (dimension === "visit:referrer") {
+      eventDimensionSql = REFERRER_SQL;
+      dimensionColumns = ["referrer"];
     } else if (dimension.startsWith("event:props:")) {
       const key = dimension.slice("event:props:".length);
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
