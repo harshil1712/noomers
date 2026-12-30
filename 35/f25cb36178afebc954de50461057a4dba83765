@@ -1,0 +1,52 @@
+README.md
+  s_77b1e8da229516::t_3611b9cb45457f 135
+  s_77b1e8da229516::t_6577573fa0134c 64-69
+AGENTS.md
+  s_77b1e8da229516::t_9943bcad7f427d 17
+.github/workflows/uptime.yml
+  s_77b1e8da229516::t_fc0ec57cafe38f 31-32,35-36,38
+scripts/test_upgrade_preflight.py
+  s_77b1e8da229516::t_ff6f3bf3400a4b 1-225
+docs/deploy.md
+  s_77b1e8da229516::t_51c7b2a97df117 121-123
+.github/workflows/deploy.yml
+  s_77b1e8da229516::t_2a65fa3323c756 102,104,112
+  s_77b1e8da229516::t_e3d7c3ff09d61b 56,59
+  s_77b1e8da229516::t_16d1b0a029d60e 7-11
+  s_77b1e8da229516::t_15ece0c732ec55 30-31,33,39-44
+  s_77b1e8da229516::t_bd5d5f1ad397be 45
+.github/workflows/ci.yml
+  s_77b1e8da229516::t_468f263a5d64a0 18
+docs/upgrading.md
+  s_77b1e8da229516::t_4bb4787a10f58a 1-102
+.github/workflows/preview.yml
+  s_77b1e8da229516::t_9da0c016008ed5 80
+  s_77b1e8da229516::t_f8a9231378664c 40,44
+  s_77b1e8da229516::t_0e3bb7532c3b5f 56-61
+  s_77b1e8da229516::t_34413c6ab59109 16-21
+scripts/upgrade-preflight.sh
+  s_77b1e8da229516::t_0256ecb8126f75 28
+  s_77b1e8da229516::t_16b759e71cd23c 32
+  s_77b1e8da229516::t_b02b2bb22c64b6 47
+  s_77b1e8da229516::t_72cb1e1bddfc69 1-15,17-18,24-27,30-31,33-41,43-46,48-62,64-67
+  s_77b1e8da229516::t_5117348e607532 16,19-23
+  s_77b1e8da229516::t_0b9d1db24d9378 42
+  s_77b1e8da229516::t_f147ba6582be0d 63
+  s_77b1e8da229516::t_36cb55576e521e 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "35f25cb36178afebc954de50461057a4dba83765",
+  "prompts": {},
+  "sessions": {
+    "s_77b1e8da229516": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ringed-tracker",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
