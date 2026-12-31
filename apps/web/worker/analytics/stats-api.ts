@@ -85,6 +85,7 @@ const DEVICE_TYPE_LABELS: Record<string, string> = {
 
 // Public Stats API visit filter dimensions → internal SearchFilters keys.
 const VISIT_FILTER_DIMENSIONS = {
+  "visit:source": "source",
   "visit:referrer": "referrer",
   "visit:utm_source": "utmSource",
   "visit:utm_medium": "utmMedium",
@@ -515,7 +516,11 @@ export function toR2Filters(filters: StatsFilter[]): R2StatsFilter[] {
 
 function filterValue(operator: FilterOperator, dimension: string, value: string): string {
   if (operator === "is" || operator === "is_not") {
-    if (dimension === "visit:referrer" && value === "Direct / None") return "";
+    if (
+      (dimension === "visit:referrer" || dimension === "visit:source") &&
+      value === "Direct / None"
+    )
+      return "";
     if (dimension === "visit:device") return value === "(not set)" ? "" : value.toLowerCase();
     if (NOT_SET_VISIT_DIMENSIONS.has(dimension as VisitDimension) && value === "(not set)")
       return "";

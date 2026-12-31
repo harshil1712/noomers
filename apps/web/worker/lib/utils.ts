@@ -21,6 +21,9 @@ export function getFiltersFromSearchParams(searchParams: URLSearchParams) {
   if (searchParams.has("referrer")) {
     filters.referrer = searchParams.get("referrer") || "";
   }
+  if (searchParams.has("source")) {
+    filters.source = searchParams.get("source") || "";
+  }
   if (searchParams.has("deviceType")) {
     filters.deviceType = searchParams.get("deviceType") || "";
   }

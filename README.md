@@ -115,6 +115,8 @@ Custom events are one call away: `window.noomers?.track("signup", { props: { pla
 
 Owners can narrow future collection per site at **Settings → Sites → Traffic filters**. Allowed page hostnames are exact matches (`www.example.com` is distinct from `example.com`) and must be the registered site domain or one of its subdomains; leave the list empty for the default domain-plus-subdomains rule. Blocked referrer hostnames also block their dot-delimited subdomains, and referrals from the same host are ignored, with or without www. Both lists accept up to 15 canonical hostnames and affect only newly collected events. Server-tracker calls authenticated with `SERVER_EVENTS_TOKEN` bypass these filters.
 
+The dashboard's **Sources → AI assistants** tab breaks out visits that arrive from AI assistants — ChatGPT, Claude, Perplexity, Gemini, Copilot and more — matched on referrer host, Android app id, or `utm_source` tag. Clicking a row filters the whole dashboard by that assistant, and the same `visit:source` dimension can be queried or filtered through the Stats API (`["is", "visit:source", ["ChatGPT"]]`) and the MCP `query_stats` tool. Only visits carrying a referrer or campaign tag can be attributed this way; AI visits without one still count as Direct.
+
 ## Local development
 
 ```bash

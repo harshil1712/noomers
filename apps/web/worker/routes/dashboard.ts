@@ -12,7 +12,14 @@ import {
   StatsAPIError,
   stepList,
 } from "../analytics/stats-api";
-import type { R2SQLAPI, SessionDimension, SessionMetricsRow } from "../analytics/r2-sql";
+import type {
+  R2SQLAPI,
+  R2StatsFilter,
+  SessionDimension,
+  SessionMetricsRow,
+} from "../analytics/r2-sql";
+import { normalizeFilters } from "../analytics/r2-sql";
+import { AI_ASSISTANT_NAMES } from "../analytics/ai-assistants";
 import { SitesRepository, type SiteIdentityMode } from "../sites/repository";
 import { hasCollectionFilters } from "../../src/lib/collection-filters";
 import { GoalsRepository } from "../goals/repository";
@@ -88,6 +95,7 @@ async function breakdown(
   metric: "visitors" | "visits" | "views" | "events",
   transform?: (rows: CountRow[]) => CountRow[],
   extraParams?: Record<string, string>,
+  extraFilters?: R2StatsFilter[],
 ) {
   const { interval = "7d", site, page = 1 } = paramsFromUrl(request.url);
   const url = new URL(request.url);
@@ -97,7 +105,8 @@ async function breakdown(
   const siteCtx = await resolveSiteContext(c, site);
   if (siteCtx instanceof Response) return siteCtx;
   const { timezone: tz, siteKey } = siteCtx;
-  const filters = getFiltersFromSearchParams(url.searchParams);
+  const urlFilters = getFiltersFromSearchParams(url.searchParams);
+  const filters = extraFilters ? [...normalizeFilters(urlFilters), ...extraFilters] : urlFilters;
   const range = dateRange(interval, tz);
   if (!range) return Response.json({ error: "Unsupported interval" }, { status: 400 });
   const { startDate, endDate } = range;
@@ -461,12 +470,18 @@ interface BreakdownCard {
   dimension: SessionDimension;
   metric: "visitors" | "visits" | "views" | "events";
   map?: (rows: CountRow[]) => CountRow[];
+  extraFilters?: R2StatsFilter[];
 }
 const BREAKDOWNS = {
   paths: { dimension: "event:page", metric: "views" },
   "entry-pages": { dimension: "visit:entry_page", metric: "visits" },
   "exit-pages": { dimension: "visit:exit_page", metric: "visits" },
   referrer: { dimension: "visit:referrer", metric: "visits" },
+  "ai-assistants": {
+    dimension: "visit:source",
+    metric: "visits",
+    extraFilters: [{ field: "source", operator: "is", values: AI_ASSISTANT_NAMES }],
+  },
   events: {
     dimension: "event:name",
     metric: "events",
@@ -488,7 +503,7 @@ export function cardBreakdown(c: Ctx, r: Request, card: string) {
     return Response.json({ error: "Not found" }, { status: 404 });
   }
   const b: BreakdownCard = BREAKDOWNS[card as keyof typeof BREAKDOWNS];
-  return breakdown(c, r, b.dimension, b.metric, b.map);
+  return breakdown(c, r, b.dimension, b.metric, b.map, undefined, b.extraFilters);
 }
 
 /**

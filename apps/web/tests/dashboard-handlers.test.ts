@@ -183,6 +183,25 @@ describe("dashboard handlers (ported loader tests)", () => {
     );
   });
 
+  test("ai-assistants ANDs the assistant filter with URL filters", async () => {
+    const getSessionBreakdown = vi.fn().mockResolvedValue({ rows: [] });
+    await cardBreakdown(
+      ctx({ getSessionBreakdown }),
+      url("ai-assistants?site=x&path=/pricing&source=ChatGPT"),
+      "ai-assistants",
+    );
+    expect(getSessionBreakdown.mock.calls[0][3]).toEqual([
+      { field: "path", operator: "is", values: ["/pricing"] },
+      { field: "source", operator: "is", values: ["ChatGPT"] },
+      {
+        field: "source",
+        operator: "is",
+        values: expect.arrayContaining(["ChatGPT", "Claude"]),
+      },
+    ]);
+    expect(getSessionBreakdown.mock.calls[0][4]).toBe("visit:source");
+  });
+
   test("country maps codes to display names", async () => {
     const getSessionBreakdown = vi.fn().mockResolvedValue({
       rows: [{ dimension: "US", visitors: 1, visits: 1, views: 2, events: 2 }],

@@ -783,7 +783,7 @@ describe("specific validation errors", () => {
   const DIMENSIONS_LIST =
     "event:page, event:hostname, event:name, time, time:hour, time:day, time:week, time:month, visit:entry_page, visit:exit_page, visit:source, visit:referrer, visit:utm_source, visit:utm_medium, visit:utm_campaign, visit:utm_term, visit:utm_content, visit:country, visit:region_name, visit:city_name, visit:browser, visit:browser_version, visit:os, visit:os_version, visit:device, event:goal, event:props:<key>";
   const FILTER_DIMENSIONS_LIST =
-    "event:page, event:hostname, event:name, visit:referrer, visit:utm_source, visit:utm_medium, visit:utm_campaign, visit:utm_term, visit:utm_content, visit:country, visit:browser, visit:browser_version, visit:device, event:goal";
+    "event:page, event:hostname, event:name, visit:source, visit:referrer, visit:utm_source, visit:utm_medium, visit:utm_campaign, visit:utm_term, visit:utm_content, visit:country, visit:browser, visit:browser_version, visit:device, event:goal";
   const valid = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
   const post = (body: unknown) => action({ request: request(body), context: context() } as never);
 
@@ -836,8 +836,8 @@ describe("specific validation errors", () => {
     ],
     [
       "an unsupported filter dimension",
-      { ...valid, filters: [["is", "visit:source", ["x"]]] },
-      `Unsupported filter dimension "visit:source". Supported: ${FILTER_DIMENSIONS_LIST}`,
+      { ...valid, filters: [["is", "visit:os", ["x"]]] },
+      `Unsupported filter dimension "visit:os". Supported: ${FILTER_DIMENSIONS_LIST}`,
     ],
     [
       "a non-is operator on event:goal",
@@ -1523,8 +1523,11 @@ describe("visit filters → generated Basin SQL", () => {
     "visit:browser_version": "browser_version",
     "visit:device": "device_type",
   };
+  // Filters that normalize stored values instead of comparing a bare column.
+  const REFERRER_SQL =
+    "regexp_replace(regexp_replace(referrer, '^(https?://)?(www[.])?', ''), '/+$', '')";
   const VISIT_SOURCE: Record<string, string> = {
-    "visit:referrer": "referrer",
+    "visit:referrer": REFERRER_SQL,
     "visit:utm_source": "utm_source",
     "visit:utm_medium": "utm_medium",
     "visit:utm_campaign": "utm_campaign",
@@ -1559,9 +1562,9 @@ describe("visit filters → generated Basin SQL", () => {
     },
   );
 
-  test("referrer and utm_* filters go through the visit-source CTE; row-level filters do not", async () => {
+  test("source, referrer and utm_* filters go through the visit-source CTE; row-level filters do not", async () => {
     const base = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
-    for (const dimension of Object.keys(VISIT_SOURCE)) {
+    for (const dimension of ["visit:source", ...Object.keys(VISIT_SOURCE)]) {
       const { sql } = await runQuery({ ...base, filters: [["is", dimension, ["x"]]] });
       expect(sql).toContain("visit_gaps");
       expect(sql).toContain("FIRST_VALUE");
@@ -1570,6 +1573,40 @@ describe("visit filters → generated Basin SQL", () => {
       const { sql } = await runQuery({ ...base, filters: [["is", dimension, ["x"]]] });
       expect(sql).not.toContain("visit_gaps");
     }
+  });
+
+  test.each([
+    [["is", "visit:referrer", ["https://www.google.com/"]], `${REFERRER_SQL} = 'google.com'`],
+    [["is", "visit:referrer", ["google.com"]], `${REFERRER_SQL} = 'google.com'`],
+    [["is", "visit:referrer", ["https://t.co/AbC"]], `${REFERRER_SQL} = 't.co/AbC'`],
+    [["is", "visit:referrer", ["https://"]], `${REFERRER_SQL} = 'https://'`],
+    [["contains", "visit:referrer", ["/blog/"]], `strpos(${REFERRER_SQL}, '/blog/') > 0`],
+  ])("referrer filter %j → %s", async (filter, predicate) => {
+    const { response, sql } = await runQuery({
+      site_id: "example.com",
+      metrics: ["visitors"],
+      date_range: "7d",
+      filters: [filter],
+    });
+    expect(response.status).toBe(200);
+    expect(sql).toContain(predicate);
+  });
+
+  test.each([
+    ["is", "END = 'value-1'"],
+    ["is_not", "END <> 'value-1'"],
+    ["contains", "END, 'value-1') > 0"],
+    ["contains_not", "END, 'value-1') = 0"],
+  ] as const)("visit:source filter %s folds the source CASE expression", async (op, tail) => {
+    const { response, sql } = await runQuery({
+      site_id: "example.com",
+      metrics: ["visitors"],
+      date_range: "7d",
+      filters: [[op, "visit:source", ["value-1"]]],
+    });
+    expect(response.status).toBe(200);
+    expect(sql).toContain("CASE lower(CASE WHEN utm_source <> '' THEN utm_source");
+    expect(sql).toContain(tail);
   });
 
   test("filter values are escaped in the generated SQL", async () => {
@@ -1582,13 +1619,15 @@ describe("visit filters → generated Basin SQL", () => {
         ["contains", "visit:utm_campaign", ["back\\slash"]],
       ],
     });
-    expect(sql).toContain("referrer = 'O''Reilly'");
+    expect(sql).toContain(`${REFERRER_SQL} = 'O''Reilly'`);
     expect(sql).toContain("strpos(utm_campaign, 'back\\\\slash') > 0");
   });
 
   test.each([
-    [["is", "visit:referrer", ["Direct / None"]], "referrer = ''"],
-    [["is_not", "visit:referrer", ["Direct / None"]], "referrer <> ''"],
+    [["is", "visit:referrer", ["Direct / None"]], `${REFERRER_SQL} = ''`],
+    [["is_not", "visit:referrer", ["Direct / None"]], `${REFERRER_SQL} <> ''`],
+    [["is", "visit:source", ["Direct / None"]], "END = ''"],
+    [["is_not", "visit:source", ["Direct / None"]], "END <> ''"],
     [["is", "visit:utm_source", ["(not set)"]], "utm_source = ''"],
     [["is", "visit:browser", ["(not set)"]], "browser = ''"],
     [["is", "visit:browser_version", ["(not set)"]], "browser_version = ''"],
@@ -1609,7 +1648,7 @@ describe("visit filters → generated Basin SQL", () => {
     expect(body.query.filters).toEqual([filter]);
   });
 
-  test.each(["visit:source", "visit:os", "visit:entry_page"])(
+  test.each(["visit:os", "visit:entry_page"])(
     "%s stays unsupported as a filter",
     async (dimension) => {
       const { response } = await runQuery({
@@ -1625,6 +1664,7 @@ describe("visit filters → generated Basin SQL", () => {
         "event:page",
         "event:hostname",
         "event:name",
+        "visit:source",
         "visit:referrer",
         "visit:utm_source",
         "visit:utm_medium",
