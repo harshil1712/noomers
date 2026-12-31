@@ -537,7 +537,8 @@ test("the AI assistants tab shows an empty state without assistant visits", asyn
   await page.goto("/");
   await page.getByRole("main").getByRole("link", { name: domain, exact: true }).click();
   await page.getByRole("tab", { name: "AI assistants" }).click();
-  await expect(page.getByText("No visits from AI assistants in this range")).toBeVisible();
+  await expect(page.getByText("No AI referrals in this range")).toBeVisible();
+  await expect(page.getByText("Other AI visits show as Direct")).toBeVisible();
 });
 
 test("a user can find Settings, save one site's timezone and keep another edit", async ({

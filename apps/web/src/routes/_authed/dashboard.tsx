@@ -1416,8 +1416,8 @@ function EmptyRows({ site, card }: { site: string; card: string }) {
   if (card === "ai-assistants") {
     return (
       <Empty
-        title="No visits from AI assistants in this range"
-        description="Visits from ChatGPT, Claude, Gemini and others appear here."
+        title="No AI referrals in this range"
+        description="Only visits with a referrer or campaign tag appear here. Other AI visits show as Direct."
       />
     );
   }
