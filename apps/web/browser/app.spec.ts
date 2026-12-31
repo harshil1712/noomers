@@ -542,6 +542,35 @@ test("the AI assistants tab shows an empty state without assistant visits", asyn
   await expect(page.getByText("Other AI visits show as Direct")).toBeVisible();
 });
 
+test("breakdown rows without a value are labelled and cannot be filtered", async ({ page }) => {
+  await serveApp(page, true);
+  for (const [card, name] of [
+    ["browser", "Chrome"],
+    ["utm-source", "newsletter"],
+  ]) {
+    await page.route(`**/api/dashboard/${card}?*`, (route) =>
+      route.fulfill({
+        json: {
+          page: 1,
+          hasNextPage: false,
+          countsByProperty: [
+            [name, 9, 10],
+            ["", 4, 5],
+          ],
+        },
+      }),
+    );
+  }
+  await page.goto("/dashboard?site=example.org");
+  await page.getByRole("tab", { name: "Campaigns" }).click();
+  for (const name of ["Chrome", "newsletter"]) {
+    const table = page.getByRole("table").filter({ hasText: name });
+    await expect(table.getByRole("button", { name, exact: true })).toBeVisible();
+    await expect(table.getByRole("row", { name: "(not set) 4 5" })).toBeVisible();
+    await expect(table.getByRole("button", { name: "(not set)" })).toHaveCount(0);
+  }
+});
+
 test("a user can find Settings, save one site's timezone and keep another edit", async ({
   page,
 }) => {

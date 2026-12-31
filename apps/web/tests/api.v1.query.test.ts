@@ -1070,6 +1070,8 @@ describe("visit dimensions", () => {
     ["visit:source", "Direct / None"],
     ["visit:referrer", "Direct / None"],
     ["visit:utm_source", "(not set)"],
+    ["visit:region_name", "(not set)"],
+    ["visit:city_name", "(not set)"],
     ["visit:browser", "(not set)"],
     ["visit:os", "(not set)"],
     ["visit:device", "(not set)"],

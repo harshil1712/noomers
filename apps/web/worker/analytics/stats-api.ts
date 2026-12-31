@@ -72,6 +72,8 @@ const NOT_SET_VISIT_DIMENSIONS = new Set<VisitDimension>([
   "visit:utm_campaign",
   "visit:utm_term",
   "visit:utm_content",
+  "visit:region_name",
+  "visit:city_name",
   "visit:browser",
   "visit:browser_version",
   "visit:os",
