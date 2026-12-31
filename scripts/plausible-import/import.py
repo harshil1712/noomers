@@ -58,9 +58,14 @@ EVENT_COLUMNS = (
 
 # noomers collector conventions (from live dev rows + collect.ts)
 OS_MAP = {
-    "Mac": "Mac OS", "Mac OS": "Mac OS", "Windows": "Windows",
-    "Linux": "Linux", "Android": "Android", "iOS": "iOS",
-    "Chrome OS": "Chrome OS", "Windows Phone": "Windows Phone",
+    "Mac": "Mac OS", "GNU/Linux": "Linux", "iPadOS": "iOS",
+    "Chrome OS": "Chromium OS",
+}
+BROWSER_MAP = {
+    "Microsoft Edge": "Edge", "Samsung Browser": "Samsung Internet",
+    "Yandex Browser": "Yandex", "QQ Browser": "QQBrowser",
+    "UC Browser": "UCBrowser", "Internet Explorer": "IE",
+    "Whale Browser": "Whale",
 }
 DEVICE_MAP = {
     "desktop": "desktop", "laptop": "desktop", "mobile": "mobile",
@@ -124,6 +129,21 @@ def fixed3(v: str) -> str:
     return "" if v in ("", "\x00\x00\x00") else v
 
 
+def browser_name(browser: str, os_: str) -> str:
+    if browser == "Safari" and os_ in ("iOS", "iPadOS"):
+        return "Mobile Safari"
+    return BROWSER_MAP.get(browser, browser or "")
+
+
+def os_name(os_: str) -> str:
+    return OS_MAP.get(os_, os_ or "")
+
+
+def device_type(screen_size: str) -> str:
+    """Unknown sizes stay empty; guessing "desktop" inflates desktop traffic."""
+    return DEVICE_MAP.get((screen_size or "").lower(), "")
+
+
 def transform(rows, site_key: str):
     """Yield dicts matching the noomers.events schema."""
     seen: dict[str, int] = {}
@@ -181,11 +201,11 @@ def transform(rows, site_key: str):
             "country": cc if cc != "ZZ" else "",
             "region": r["region_name"] or "",
             "city": r["city_name"] or "",
-            "browser": r["browser"] or "",
+            "browser": browser_name(r["browser"], r["operating_system"]),
             "browser_version": r["browser_version"] or "",
-            "operating_system": OS_MAP.get(r["operating_system"], r["operating_system"] or ""),
+            "operating_system": os_name(r["operating_system"]),
             "operating_system_version": r["operating_system_version"] or "",
-            "device_type": DEVICE_MAP.get((r["screen_size"] or "").lower(), "desktop"),
+            "device_type": device_type(r["screen_size"]),
             "device_model": "",
             "utm_source": r["utm_source"] or "",
             "utm_medium": r["utm_medium"] or "",

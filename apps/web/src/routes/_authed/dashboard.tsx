@@ -1106,9 +1106,9 @@ function BreakdownTable({
         </Table.Header>
         <Table.Body>
           {rows.map((row, index) => {
-            const rowLabel = label(row[0]);
-            const emptyDirect = realCard === "referrer" && rowLabel === "";
-            const filterKey = emptyDirect ? undefined : realFilter;
+            const rowLabel =
+              label(row[0]) || (realCard === "referrer" ? "Direct / None" : "(not set)");
+            const filterKey = value(row[0]) === "" ? undefined : realFilter;
             return (
               <Table.Row
                 key={`${String(row[0])}-${index}`}
@@ -1134,7 +1134,7 @@ function BreakdownTable({
                     </Button>
                   ) : (
                     <span className="relative block truncate" title={rowLabel}>
-                      {emptyDirect ? "Direct / None" : rowLabel}
+                      {rowLabel}
                       {isGoals && goalRows[index]?.currency && (
                         <span className="block text-sm tabular-nums text-kumo-subtle">
                           {new Intl.NumberFormat("en", {
