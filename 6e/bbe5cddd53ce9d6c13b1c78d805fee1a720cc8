@@ -1,0 +1,23 @@
+apps/web/browser/app.spec.ts
+  s_89832ac502ce56::t_c49dcec617d7f3 541
+  s_89832ac502ce56::t_83a7668c56d7da 540
+apps/web/src/routes/_authed/dashboard.tsx
+  s_89832ac502ce56::t_f6abe0ea6089bd 1420
+  s_89832ac502ce56::t_566f4f830d35ce 1419
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6ebbe5cddd53ce9d6c13b1c78d805fee1a720cc8",
+  "prompts": {},
+  "sessions": {
+    "s_89832ac502ce56": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "chemical-archduke",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
