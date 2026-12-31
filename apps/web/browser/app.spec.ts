@@ -494,6 +494,7 @@ test("a user can find a lower-ranked page, filter the dashboard and return", asy
   await page.getByRole("button", { name: "Previous page" }).click();
   await table.getByRole("button", { name: "/guides/article-10", exact: true }).press("Enter");
   await expect(page).toHaveURL(/path=%2Fguides%2Farticle-10/i);
+  await expect(page.getByRole("heading", { name: "Pages", exact: true })).toBeFocused();
   await expect(table.getByRole("row")).toHaveCount(2);
   await page.getByRole("button", { name: "Remove path filter" }).click();
   await expect(table.getByRole("row")).toHaveCount(11);
