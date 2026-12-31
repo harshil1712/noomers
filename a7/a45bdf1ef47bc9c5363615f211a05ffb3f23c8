@@ -1,0 +1,29 @@
+apps/web/browser/app.spec.ts
+  s_7cee12425a9518::t_1f8c3ec3e964af 545-573
+apps/web/src/routes/_authed/dashboard.tsx
+  s_7cee12425a9518::t_3a463779c5c2ec 1109-1111,1137
+apps/web/tests/api.v1.query.test.ts
+  s_7cee12425a9518::t_31f0259454e70e 1073-1074
+apps/web/worker/analytics/stats-api.ts
+  s_7cee12425a9518::t_422eb8c0764465 75-76
+scripts/plausible-import/import.py
+  s_7cee12425a9518::t_02b83c66f417f9 61-68,132-146,204,206,208
+scripts/plausible-import/test_import.py
+  s_7cee12425a9518::t_e7d521f3b0079c 1-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7a45bdf1ef47bc9c5363615f211a05ffb3f23c8",
+  "prompts": {},
+  "sessions": {
+    "s_7cee12425a9518": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "tree-astrodon",
+        "model": "unknown"
+      },
+      "human_author": "Harshil Agrawal <git@harshil.dev>"
+    }
+  }
+}
