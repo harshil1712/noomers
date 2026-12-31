@@ -1,6 +1,6 @@
 import { ReportingPeriod, reportingPeriod } from "../../components/dashboard/reporting-period";
 import { createFileRoute } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod/mini";
 import {
   Badge,
@@ -408,7 +408,7 @@ function Dashboard() {
       {tab !== "realtime" && Object.keys(filters).length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {FILTER_KEYS.filter((key) => filters[key]).map((key) => (
-            <Badge key={key} variant="primary">
+            <Badge key={key} variant="secondary">
               {FILTER_LABELS[key]}: {filters[key]}
               <Tooltip
                 content={`Remove ${FILTER_LABELS[key].toLowerCase()} filter`}
@@ -531,7 +531,7 @@ function OverviewTab({
         quiet={quiet}
         metric={metric}
       />
-      <Grid variant="2up" gap="base">
+      <Grid variant="2up" gap="base" className="md:grid-cols-1 lg:grid-cols-2">
         {PANELS.map((panel) => (
           <BreakdownPanel
             key={panel.title}
@@ -888,10 +888,15 @@ function BreakdownPanel({
   const [version, setVersion] = useState(0);
   const active = panel.tabs.find((t) => t.card === tab) ?? panel.tabs[0];
   const reload = () => setVersion((v) => v + 1);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const onTableFilter = (patch: Partial<SearchParams>) => {
+    headingRef.current?.focus({ preventScroll: true });
+    onFilter(patch);
+  };
   return (
     <Surface className="flex h-full flex-col rounded-xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <Text variant="heading3" as="h2">
+        <Text variant="heading3" as="h2" ref={headingRef} tabIndex={-1}>
           {panel.title}
         </Text>
         {active.card === "goals" && <AddGoalDialog query={query} onAdded={reload} />}
@@ -909,7 +914,7 @@ function BreakdownPanel({
         card={active.card}
         filter={active.filter}
         query={query}
-        onFilter={onFilter}
+        onFilter={onTableFilter}
         site={site}
         onError={onError}
         quiet={quiet}
@@ -1357,7 +1362,7 @@ function DashboardSkeleton() {
         ))}
       </div>
       <div className="skeleton h-[300px] rounded-xl" />
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="flex flex-col gap-2 rounded-xl border border-kumo-hairline p-4">
             <div className="skeleton h-4 w-24 rounded" />
